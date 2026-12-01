@@ -928,15 +928,6 @@ section[id^="tab-"]:not(.hidden){animation:tabIn .22s var(--ease)}
             </div>
           </div>
         </div>
-        <div class="card" id="outPickCard" style="grid-column: 1 / -1; margin: 0;">
-          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px;">
-            <h3 class="card-header" style="margin:0;">📍 Daftar Ambil per Lokasi (dari Pendingan)</h3>
-            <select id="outPickChan" class="bin-input input-sm" style="width:auto; margin:0;"></select>
-            <button class="btn btn-ghost btn-sm" id="outPickReload">🔄 Muat ulang</button>
-            <span class="hint" id="outPickSum"></span>
-          </div>
-          <div class="hint" style="margin-bottom:8px;">Urut berdasarkan bin. Klik baris untuk mengisi Target Bin di atas. Setelah barang di-scan Outbound, klik ✓ Selesai di menu Pendingan agar tidak muncul lagi.</div>
-          <div class="scroll-table" style="max-height:420px; overflow:auto;" id="outPickBody"></div>
         </div>
         </div>
       </section>
@@ -4325,7 +4316,6 @@ async function executeDeductionCore(sku, bin, typeStr, remark, isSession = false
 }
 
 function renderOutboundLog() {
-  try{ if(window.outPickRefresh_) window.outPickRefresh_(); }catch(e){}
     const tbody = document.getElementById("outboundLogBody");
     if(!tbody) return;
     tbody.innerHTML = "";
@@ -10641,41 +10631,6 @@ document.getElementById("usrImport").addEventListener("change", (e) => {
     const nat = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true });
     return Object.values(pk).sort((a, b) => (a.besar ? 1 : 0) - (b.besar ? 1 : 0) || nat(a.bin, b.bin) || nat(a.sku, b.sku));
   }
-
-  /* ---- Kartu "Daftar Ambil per Lokasi" di menu Outbound ---- */
-  let opChan = "all", opTimer = null;
-  async function renderOutPick(){
-    const box = document.getElementById("outPickBody"); if (!box) return;
-    const sel = document.getElementById("outPickChan");
-    if (sel){
-      const chans = ["all"].concat([...new Set(rows.map(r => platOf(r.channel)))].sort());
-      if (sel.dataset.sig !== chans.join("|")){ sel.innerHTML = chans.map(c => `<option value="${escUid_(c)}">${c === "all" ? "Semua channel" : escUid_(c)}</option>`).join(""); sel.dataset.sig = chans.join("|"); }
-      sel.value = chans.includes(opChan) ? opChan : "all"; opChan = sel.value;
-    }
-    if (!rows.length){ box.innerHTML = `<div class="hint" style="padding:14px; text-align:center;">Belum ada data Pendingan. Upload pesanan dulu di menu Pendingan.</div>`; return; }
-    const stock = await stockMap(), info = computeAlloc(stock);
-    const list = rows.filter(r => opChan === "all" || platOf(r.channel) === opChan);
-    const pl = buildPickList(list, info, stock);
-    const totQty = pl.reduce((a, o) => a + o.qty, 0), nOrd = new Set(list.filter(r => (info.get(r) || {}).t > 0).map(r => r.ord || r.sku)).size;
-    let kurang = 0; list.forEach(r => { kurang += r.qty - ((info.get(r) || {}).t || 0); });
-    const sm = document.getElementById("outPickSum"); if (sm) sm.innerHTML = `<b>${pl.length}</b> titik ambil · <b>${totQty}</b> pcs · <b>${nOrd}</b> pesanan` + (kurang ? ` · <span style="color:var(--danger); font-weight:700;">${kurang} pcs belum ada stok</span>` : "");
-    if (!pl.length){ box.innerHTML = `<div class="hint" style="padding:14px; text-align:center;">Tidak ada barang yang siap diambil.</div>`; return; }
-    box.innerHTML = `<table><thead><tr><th>Bin</th><th>SKU</th><th>Nama Barang</th><th style="text-align:center;">Qty</th><th style="text-align:center;">Pesanan</th></tr></thead><tbody>` +
-      pl.map(o => `<tr class="outpick-row" data-bin="${escUid_(o.bin)}" style="cursor:pointer;" title="Klik untuk mengisi Target Bin">
-        <td style="font-family:var(--font-mono); font-size:17px; font-weight:800; color:${o.besar ? "var(--warning, #d29922)" : "var(--accent)"}; white-space:nowrap;">${escUid_(o.bin)}${o.besar ? `<div style="font-size:10px; font-weight:700;">⚠ Gudang Besar: transfer dulu</div>` : ""}</td>
-        <td style="font-family:var(--font-mono); font-weight:700;">${escUid_(o.sku)}</td>
-        <td style="font-size:12px;">${escUid_(o.nama || "")}</td>
-        <td style="text-align:center; font-size:17px; font-weight:800;">${o.qty}</td>
-        <td style="text-align:center;" title="${escUid_([...o.ords].join(", "))}">${o.ords.size}</td></tr>`).join("") + `</tbody></table>`;
-    box.querySelectorAll(".outpick-row").forEach(tr => tr.onclick = () => { const bi = document.getElementById("outBinInput"); if (bi){ bi.value = tr.dataset.bin; } const sc = document.getElementById("outScanInput"); if (sc) sc.focus(); });
-  }
-  window.outPickRefresh_ = () => { clearTimeout(opTimer); opTimer = setTimeout(renderOutPick, 500); };
-  (function initOutPick(){
-    const sel = document.getElementById("outPickChan"), btn = document.getElementById("outPickReload"), nav = document.getElementById("navOutbound");
-    if (sel) sel.onchange = () => { opChan = sel.value; renderOutPick(); };
-    if (btn) btn.onclick = () => renderOutPick();
-    if (nav) nav.addEventListener("click", () => setTimeout(renderOutPick, 80));
-  })();
 
   function filtered(){
     const q = ($("pdSearch").value || "").toLowerCase().trim();
