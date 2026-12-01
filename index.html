@@ -11031,9 +11031,21 @@ document.getElementById("usrImport").addEventListener("change", (e) => {
       if (!out.length){ toast("Tidak ada baris valid. Pastikan kolom: Channel - Nama Toko, SKU Master, Jumlah, Dikirim Sebelum.", "bad"); return; }
       // Upload baru = data lama dibersihkan total: daftar pendingan, catatan Selesai lama, dan undo dikosongkan,
       // lalu diisi persis sesuai isi file terbaru. (Riwayat export Selesai / doneLog tetap disimpan.)
+      // Pesanan yang SUDAH pernah diklik Selesai (riwayat permanen doneLog) tidak dimunculkan lagi, walau file Desty
+      // terbaru masih memuatnya (barang sudah keluar, tapi status di Desty belum berubah). Dicocokkan per Channel + No Pesanan + SKU.
+      const doneQty = {};
+      doneLog.forEach(l => { if (!l.ord) return; const k = platOf(l.channel) + "|" + l.ord + "|" + String(l.sku).toUpperCase(); doneQty[k] = (doneQty[k] || 0) + (l.qty || 0); });
+      let skipDone = 0;
+      const outFinal = out.map(r => {
+        if (!r.ord) return r;
+        const k = platOf(r.channel) + "|" + r.ord + "|" + r.sku.toUpperCase(), d = doneQty[k] || 0;
+        if (!d) return r;
+        const t = Math.min(d, r.qty); doneQty[k] = d - t; skipDone += t;
+        return Object.assign({}, r, { qty: r.qty - t });
+      }).filter(r => r.qty > 0);
       const oldCount = rows.length;
-      rows = out.map(r => Object.assign({}, r)); ledger = {}; undoSnap = null; chan = "all"; persist();
-      toast(`✓ Data pendingan diperbarui: ${rows.length} baris dimuat dari file baru` + (oldCount ? ` (${oldCount} baris data lama dihapus)` : "") + (giftN ? ` ${giftN} baris barang gratis dilewati.` : "") + "." + (rows.some(r => r.ord) ? "" : " ⚠ Kolom No Pesanan tidak ditemukan di file, jadi ditampilkan per baris."), "good");
+      rows = outFinal.map(r => Object.assign({}, r)); ledger = {}; undoSnap = null; chan = "all"; persist();
+      toast(`✓ Data pendingan diperbarui: ${rows.length} baris dimuat dari file baru` + (skipDone ? ` (${skipDone} pcs dilewati karena sudah diklik Selesai)` : "") + (oldCount ? ` (${oldCount} baris data lama dihapus)` : "") + (giftN ? ` ${giftN} baris barang gratis dilewati.` : "") + "." + (rows.some(r => r.ord) ? "" : " ⚠ Kolom No Pesanan tidak ditemukan di file, jadi ditampilkan per baris."), "good");
       render(); checkRestock(true);
     } catch(err){ console.error(err); toast("Gagal membaca file: " + err.message, "bad"); }
   };
