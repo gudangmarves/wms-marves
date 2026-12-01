@@ -934,7 +934,6 @@ section[id^="tab-"]:not(.hidden){animation:tabIn .22s var(--ease)}
           </div>
         </div>
         </div>
-        </div>
       </section>
 
       <!-- ============================ TAB: CYCLE COUNT STAGING ============================ -->
@@ -3429,13 +3428,6 @@ window.copyToClipboard = function(text) {
   });
 })();
 
-/* Setiap menu selalu terbuka dari paling atas (tidak mewarisi posisi scroll menu sebelumnya).
-   Diulang setelah fokus input & render data async, karena keduanya bisa menggeser scroll. */
-function scrollTabTop_(){
-  const ca = document.querySelector(".content-area"); if(ca) ca.scrollTop = 0;
-  try{ window.scrollTo(0, 0); }catch(e){}
-  document.querySelectorAll(".section-container section:not(.hidden)").forEach(sec => { sec.scrollTop = 0; });
-}
 const tabNames = [
   { id: "scan", nav: "navScan", tab: "tab-scan" },
   { id: "outbound", nav: "navOutbound", tab: "tab-outbound" },
@@ -3570,17 +3562,6 @@ function refreshCurrentTabView(){
 document.getElementById("navScan").onclick = () => switchTab("scan");
 document.getElementById("navOutbound").onclick = () => switchTab("outbound");
 document.getElementById("navCycleCount").onclick = () => switchTab("cyclecount");
-(function(){
-  const _sw = switchTab;
-  switchTab = function(id){
-    const res = _sw(id);
-    scrollTabTop_();
-    requestAnimationFrame(scrollTabTop_);
-    setTimeout(scrollTabTop_, 120);
-    setTimeout(scrollTabTop_, 450);
-    return res;
-  };
-})();
 document.getElementById("navOpname").onclick = () => switchTab("opname");
 document.getElementById("navTransferBin").onclick = () => switchTab("transferbin");
 document.getElementById("navTransferGudang").onclick = () => switchTab("transfergudang");
