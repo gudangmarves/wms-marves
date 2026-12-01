@@ -397,6 +397,11 @@
     .no-print { display: none !important; }
     .content-area { overflow: visible !important; }
   }
+
+/* Menu setinggi layar: kartu menyusut mengikuti layar, tabel di dalamnya yang scroll */
+.content-area{overflow-anchor:none;scroll-behavior:auto}
+.section-container > section[style*="height: 100%"]{min-height:0}
+.section-container > section[style*="height: 100%"] > .card{min-height:0}
 </style>
 <style id="ux-boost">
 /* ===== UX BOOST: performa, ikon beranimasi, hover 3D (hanya transform/opacity) ===== */
@@ -3424,6 +3429,13 @@ window.copyToClipboard = function(text) {
   });
 })();
 
+/* Setiap menu selalu terbuka dari paling atas (tidak mewarisi posisi scroll menu sebelumnya).
+   Diulang setelah fokus input & render data async, karena keduanya bisa menggeser scroll. */
+function scrollTabTop_(){
+  const ca = document.querySelector(".content-area"); if(ca) ca.scrollTop = 0;
+  try{ window.scrollTo(0, 0); }catch(e){}
+  document.querySelectorAll(".section-container section:not(.hidden)").forEach(sec => { sec.scrollTop = 0; });
+}
 const tabNames = [
   { id: "scan", nav: "navScan", tab: "tab-scan" },
   { id: "outbound", nav: "navOutbound", tab: "tab-outbound" },
@@ -3471,7 +3483,6 @@ function switchTab(activeId) {
     const sc = document.querySelector(".section-container"); if (sc) sc.classList.toggle("wide", wide);
     const ca = document.querySelector(".content-area"); if (ca) ca.classList.toggle("tight", wide); }
 
-  { const ca0 = document.querySelector(".content-area"); if (ca0) ca0.scrollTop = 0; } // posisi scroll tab sebelumnya jangan terbawa
   tabNames.forEach(t => {
     const tabEl = document.getElementById(t.tab);
     const navEl = document.getElementById(t.nav);
@@ -3559,6 +3570,17 @@ function refreshCurrentTabView(){
 document.getElementById("navScan").onclick = () => switchTab("scan");
 document.getElementById("navOutbound").onclick = () => switchTab("outbound");
 document.getElementById("navCycleCount").onclick = () => switchTab("cyclecount");
+(function(){
+  const _sw = switchTab;
+  switchTab = function(id){
+    const res = _sw(id);
+    scrollTabTop_();
+    requestAnimationFrame(scrollTabTop_);
+    setTimeout(scrollTabTop_, 120);
+    setTimeout(scrollTabTop_, 450);
+    return res;
+  };
+})();
 document.getElementById("navOpname").onclick = () => switchTab("opname");
 document.getElementById("navTransferBin").onclick = () => switchTab("transferbin");
 document.getElementById("navTransferGudang").onclick = () => switchTab("transfergudang");
