@@ -1034,8 +1034,8 @@ section[id^="tab-"]:not(.hidden){animation:tabIn .22s var(--ease)}
       </section>
 
       <!-- ============================ TAB: STOCK OPNAME HARIAN ============================ -->
-      <section id="tab-opname" class="hidden" style="height: 100%;">
-        <div class="card" style="height:100%; display:flex; flex-direction:column; padding:10px 12px;">
+      <section id="tab-opname" class="hidden" style="height: 100%; min-height: 0;">
+        <div class="card" style="height:100%; min-height:0; overflow:hidden; display:flex; flex-direction:column; padding:10px 12px;">
 
           <div class="op-toolbar">
             <div>
@@ -3471,6 +3471,7 @@ function switchTab(activeId) {
     const sc = document.querySelector(".section-container"); if (sc) sc.classList.toggle("wide", wide);
     const ca = document.querySelector(".content-area"); if (ca) ca.classList.toggle("tight", wide); }
 
+  { const ca0 = document.querySelector(".content-area"); if (ca0) ca0.scrollTop = 0; } // posisi scroll tab sebelumnya jangan terbawa
   tabNames.forEach(t => {
     const tabEl = document.getElementById(t.tab);
     const navEl = document.getElementById(t.nav);
