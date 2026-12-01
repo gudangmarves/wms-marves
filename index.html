@@ -4119,6 +4119,16 @@ function updateInboundBinHint_(){
   applyInboundRules_();
 })();
 
+/* RFID yang masih tercatat dipinjam / bazar (PINJAM/BAZAR belum ditutup KEMBALI_PINJAM).
+   Dipakai Eksekusi Inbound: unit seperti ini bukan barang baru, melainkan barang kembali, jadi dicatat sebagai RETUR. */
+async function openLoanByUid_(){
+  const mv = (await idbGetAllMovements()).filter(m => m && (m.type === "PINJAM" || m.type === "BAZAR" || m.type === "KEMBALI_PINJAM")).sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
+  const open = new Map();
+  mv.forEach(m => { if(m.type === "KEMBALI_PINJAM") open.delete(m.ref_id); else open.set(m.ref_id, m); });
+  const byUid = new Map();
+  open.forEach(m => { if(m.uid) byUid.set(normUid_(m.uid), m); });
+  return byUid;
+}
 document.getElementById("btnExecInbound").onclick = async () => {
   if (sessionInboundScans.length === 0) { toast("Data Staging Inbound kosong!", "bad"); return; }
   const badGB = sessionInboundScans.filter(x => (x.wh === WH_BESAR) !== isGBBin_(x.bin));
@@ -4128,12 +4138,22 @@ document.getElementById("btnExecInbound").onclick = async () => {
   try {
       invalidateUidIndex();
       const uidIdx = await getUidIndex();
-      let skippedDup = 0;
-      for (const item of sessionInboundScans) {
+      let skippedDup = 0, nBalik = 0;
+      let loanByUid = new Map(); try{ loanByUid = await openLoanByUid_(); }catch(e){ console.warn(e); }
+      for (let item of sessionInboundScans) {
+          let loanRec = null;
           if (item.uid) {
               const U = normUid_(item.uid);
               if (uidIdx.has(U)) { skippedDup++; continue; } // UID sudah masuk stok (mis. dari perangkat lain)
               uidIdx.set(U, item);
+              // Barang kembali dari peminjaman/bazar: catat sebagai RETUR (bukan Inbound barang baru) dan tutup catatan pinjamnya
+              if (item.type === "INBOUND" && loanByUid.has(U)) {
+                  loanRec = loanByUid.get(U); loanByUid.delete(U);
+                  const who = (/^\[(?:PINJAM|BAZAR)\]\s*(.*?)\s*\|/.exec(loanRec.remark || "") || [])[1] || "";
+                  item = Object.assign({}, item, { type: "RETUR", returChannel: loanRec.type === "BAZAR" ? "Kembali dari Bazar" : "Kembali dari Peminjaman",
+                    remark: `Retur Barang (Kembali dari ${loanRec.type === "BAZAR" ? "bazar" : "peminjaman"}${who ? ": " + who : ""})` + (item.po ? ` | PO ${item.po}` : "") });
+                  nBalik++;
+              }
           }
           const isRj = item.type === "REJECT";
           const entry = { id: item.id, sku: item.sku, uid: item.uid || null, nama: item.nama, found: item.found, bin: item.bin, docNo: item.docNo, ts: item.ts, sessionActive: true, type: isRj ? "IN" : item.type, returChannel: item.returChannel, remark: item.remark, po: item.po || undefined, wh: isRj ? WH_RTS : (item.wh === WH_BESAR ? WH_BESAR : WH_RTS) };
@@ -4144,6 +4164,7 @@ document.getElementById("btnExecInbound").onclick = async () => {
           await idbAddScan(entry);
           mutasiCountOne_(item);
           await recordMovement(entry.id, isRj ? "REJECT" : item.type, item.sku, item.nama || "-", item.bin, item.remark, item.docNo, item.uid);
+          if (loanRec) await recordMovement(loanRec.ref_id, "KEMBALI_PINJAM", item.sku, item.nama || "-", item.bin, "Kembali dari " + loanRec.type + " (lewat Inbound)", "", item.uid);
       }
       invalidateUidIndex();
       mtSave_(); // simpan jumlah "Sudah Masuk" dokumen mutasi
@@ -4154,7 +4175,7 @@ document.getElementById("btnExecInbound").onclick = async () => {
       if (scanResult) scanResult.innerHTML = "";
       if(!document.getElementById("tab-search").classList.contains("hidden")) renderBinOverview();
       if(!document.getElementById("tab-allscan").classList.contains("hidden")) loadAllScan();
-      toast(`✓ ${count} item Inbound berhasil dieksekusi ke Data Induk` + (skippedDup ? ` (${skippedDup} RFID duplikat dilewati)` : ""), "good");
+      toast(`✓ ${count} item Inbound berhasil dieksekusi ke Data Induk` + (nBalik ? ` — ${nBalik} unit kembali dari peminjaman/bazar dicatat sebagai RETUR` : "") + (skippedDup ? ` (${skippedDup} RFID duplikat dilewati)` : ""), "good");
   } catch (err) {
       console.error(err);
       toast("Gagal eksekusi Inbound: " + err.message, "bad");
