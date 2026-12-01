@@ -1414,6 +1414,7 @@ section[id^="tab-"]:not(.hidden){animation:tabIn .22s var(--ease)}
             <div class="toolbar-spacer"></div>
             <span class="toolbar-count">Log: <b id="statMoveQty">0</b></span>
             <button class="btn btn-ghost btn-sm" id="btnExportMovements" title="Export hasil sesuai filter yang aktif (kosongkan filter untuk export semua data)">⬇️ Export</button>
+            <button class="btn btn-ghost btn-sm" id="btnBulkDoc" title="Isi / ubah No. Dokumen (dan PO) secara massal: untuk semua log Inbound hasil filter, atau lewat upload Excel (RFID, Dokumen, PO). Admin & RIKA">📑 Dokumen Massal</button>
             <button class="btn btn-ghost btn-sm" id="btnCleanMovements" title="Khusus Admin: hapus bersih log sampah (SKU {RFID_CODE:...}, SKU tanpa nama yang tidak ada di Master, dan log bertipe DELETE — ikut filter bila terisi) di Lokal & Supabase">🧹 Bersihkan</button>
             <button class="btn btn-danger btn-sm" id="btnDeleteDocData" title="Hapus SEMUA data satu No. Dokumen (stok, Data Bin Reject, log Inbound/Outbound/Transfer unit-nya) di Lokal & Cloud — khusus Admin, ada backup otomatis">🗑️ Hapus Dokumen</button>
             <button class="btn btn-danger btn-sm" id="btnClearMovements" title="Bersihkan log TRANSFER saja (Inbound/Outbound/Sales/Retur/Delete tetap disimpan)">🗑️ Transfer</button>
@@ -8784,6 +8785,156 @@ async function editMovementDoc_(moveId){
   try{ invalidateUidIndex(); }catch(e){}
   toast(newDoc ? `✓ No. Dokumen ${newDoc} disimpan pada ${mvOut.length} log` : `✓ No. Dokumen dilepas dari ${mvOut.length} log`, "good");
 }
+/* ---- Isi / Ubah No. Dokumen (+ PO opsional) MASSAL: Admin & RIKA ----
+   Dua cara: (1) semua log Inbound/Reject yang tampil sesuai filter Tracking Movement, (2) upload Excel (kolom RFID, Dokumen, PO opsional).
+   Sama seperti tombol "✏️ Dok" per baris: hanya mengubah docNo (dan tag PO bila diisi) pada log + baris stok. Stok, Bin, SKU, RFID tidak berubah. */
+function bulkIsInb_(x){ return x && !x.reverted && (x.type === "INBOUND" || x.type === "REJECT") && !String(x.ref_id || "").startsWith("OPNAME_"); }
+async function bulkApplyDoc_(items){ // items: [{ m, doc, po }]
+  const tag = /\s*\|\s*PO\s+.+?\s*$/i;
+  const now = new Date().toISOString(), by = curBy_();
+  const scanById = new Map((await idbGetAllScans()).filter(Boolean).map(r => [r.id, r]));
+  const mvOut = [], scOut = [];
+  items.forEach(({ m, doc, po }) => {
+    const oldDoc = poNk_(m.docNo);
+    m.docEditedFrom = m.docEditedFrom || oldDoc || "-"; m.docEditedBy = by; m.docEditedAt = now;
+    m.docNo = doc;
+    const r = m.ref_id ? scanById.get(m.ref_id) : null;
+    if(r) r.docNo = doc;
+    if(po){
+      const oldPo = poOfRemark_(m.remark);
+      m.remark = String(m.remark || "").replace(tag, "") + ` | PO ${po}`;
+      m.poEditedFrom = m.poEditedFrom || oldPo || "-"; m.poEditedBy = by; m.poEditedAt = now;
+      if(r){ r.remark = String(r.remark || "").replace(tag, "") + ` | PO ${po}`; r.po = po; }
+    }
+    mvOut.push(m); if(r) scOut.push(r);
+  });
+  await idbAddMovementBulk(mvOut);
+  if(scOut.length) await idbAddScanBulk(scOut);
+  await recordMovement("DOK_FIX_" + Date.now(), "DOK_KOREKSI", "-", "Koreksi No. Dokumen Massal", "-",
+    `Isi No. Dokumen massal dari Tracking Movement: ${mvOut.length} log, ${scOut.length} baris stok`);
+  try{ invalidateUidIndex(); }catch(e){}
+  return mvOut.length;
+}
+async function openBulkDocDialog_(){
+  if(!canEditPoDoc_()){ toast("Hanya Admin atau RIKA yang bisa mengisi No. Dokumen massal.", "bad"); return; }
+  const fText = document.getElementById("moveSearchSku").value, fSd = document.getElementById("moveStartDate").value, fEd = document.getElementById("moveEndDate").value;
+  const { rows, uidOf } = await getMovementFilteredRows_(fText, fSd, fEd);
+  const filtered = rows.filter(bulkIsInb_);
+  const noDoc = filtered.filter(x => !poNk_(x.docNo)).length;
+  const clean = (v) => poNk_(v).replace(/[<>"'`\\|]/g, "");
+  const E = (v) => escUid_(String(v == null ? "" : v));
+
+  const ov = document.createElement("div");
+  ov.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:99999; display:flex; align-items:center; justify-content:center; padding:16px;";
+  ov.innerHTML = `
+    <div style="background:var(--bg-card,#fff); color:var(--text-main,#2c3e50); border-radius:10px; width:min(640px,100%); max-height:90vh; overflow:auto; padding:20px; box-shadow:0 10px 40px rgba(0,0,0,.3);">
+      <h3 style="margin:0 0 4px;">📑 Isi No. Dokumen Massal</h3>
+      <div class="hint" style="margin-bottom:12px;">Stok, Bin, SKU dan RFID tidak berubah. Hanya No. Dokumen (dan PO bila diisi) pada log Inbound/Reject.</div>
+      <div style="display:flex; gap:8px; margin-bottom:12px;">
+        <button class="btn btn-accent btn-sm" data-bd-tab="filter">Semua hasil filter</button>
+        <button class="btn btn-ghost btn-sm" data-bd-tab="excel">Upload Excel</button>
+      </div>
+
+      <div data-bd-pane="filter">
+        <div style="margin-bottom:8px; font-size:13px;">Filter aktif: <b>${E(fText) || "(kosong)"}</b>${fSd || fEd ? ` · ${E(fSd) || "…"} s/d ${E(fEd) || "…"}` : ""}<br>
+          Log Inbound/Reject yang cocok: <b>${filtered.length}</b> (belum ada dokumen: <b>${noDoc}</b>)</div>
+        <input id="bdDoc" class="input-sm" type="text" placeholder="No. Dokumen" autocomplete="off" style="width:100%; margin-bottom:8px;">
+        <input id="bdPo" class="input-sm" type="text" placeholder="No. PO (opsional, kosongkan = PO tidak diubah)" autocomplete="off" style="width:100%; margin-bottom:8px;">
+        <label style="font-size:12px; display:flex; gap:6px; align-items:center; margin-bottom:12px;"><input id="bdOnlyEmpty" type="checkbox" checked> Hanya log yang No. Dokumennya masih kosong</label>
+        <div class="hint" style="margin-bottom:10px;">Tips: ketik SKU / Bin / RFID / tanggal di kotak cari Tracking Movement dulu (mis. <b>GB-D-1-003</b>), lalu buka dialog ini agar hanya baris itu yang terpengaruh.</div>
+        <button class="btn btn-accent btn-sm" id="bdApplyFilter">Terapkan ke ${filtered.length} log</button>
+      </div>
+
+      <div data-bd-pane="excel" style="display:none;">
+        <div class="hint" style="margin-bottom:8px;">Kolom Excel: <b>RFID</b>, <b>Dokumen</b>, <b>PO</b> (opsional). Satu baris = satu unit. RFID dicocokkan ke log Inbound terakhir yang belum dibatalkan.</div>
+        <input id="bdFile" type="file" accept=".xlsx,.xls,.csv" style="margin-bottom:10px;">
+        <div id="bdPreview" style="font-size:12px; margin-bottom:10px;"></div>
+        <button class="btn btn-accent btn-sm" id="bdApplyExcel" disabled>Terapkan</button>
+      </div>
+
+      <div style="text-align:right; margin-top:14px;"><button class="btn btn-ghost btn-sm" id="bdClose">Tutup</button></div>
+    </div>`;
+  document.body.appendChild(ov);
+  const q = (sel) => ov.querySelector(sel);
+  const close = () => ov.remove();
+  q("#bdClose").onclick = close;
+  ov.addEventListener("mousedown", (e) => { if(e.target === ov) close(); });
+  ov.querySelectorAll("[data-bd-tab]").forEach(b => b.onclick = () => {
+    const t = b.dataset.bdTab;
+    ov.querySelectorAll("[data-bd-pane]").forEach(p => p.style.display = p.dataset.bdPane === t ? "" : "none");
+    ov.querySelectorAll("[data-bd-tab]").forEach(x => x.className = "btn btn-sm " + (x === b ? "btn-accent" : "btn-ghost"));
+  });
+  const refresh = () => loadMovements(fText, fSd, fEd);
+
+  // --- cara 1: semua hasil filter ---
+  q("#bdApplyFilter").onclick = async () => {
+    const doc = clean(q("#bdDoc").value), po = clean(q("#bdPo").value);
+    if(!doc){ toast("Isi No. Dokumen dulu.", "warning"); return; }
+    let targets = filtered;
+    if(q("#bdOnlyEmpty").checked) targets = targets.filter(x => !poNk_(x.docNo));
+    targets = targets.filter(x => poNk_(x.docNo) !== doc || po);
+    if(!targets.length){ toast("Tidak ada log yang perlu diubah.", "warning"); return; }
+    let mtWarn = "";
+    try{ if(mtDoc_(doc)) mtWarn = "\n\nPERHATIAN: dokumen ini terdaftar di menu Mutasi. Hitungan \"Sudah Masuk\" di Mutasi TIDAK ikut berubah."; }catch(e){}
+    if(!confirm(`Isi No. Dokumen "${doc}"${po ? ` dan PO "${po}"` : ""} pada ${targets.length} log Inbound?${mtWarn}`)) return;
+    const btn = q("#bdApplyFilter"); btn.disabled = true;
+    try{
+      const n = await bulkApplyDoc_(targets.map(m => ({ m, doc, po })));
+      toast(`✓ No. Dokumen ${doc} disimpan pada ${n} log`, "good");
+      close(); refresh();
+    }catch(err){ console.error(err); toast("Gagal: " + err.message, "bad"); btn.disabled = false; }
+  };
+
+  // --- cara 2: upload Excel ---
+  let plan = null;
+  q("#bdFile").onchange = () => {
+    const f = q("#bdFile").files[0]; if(!f) return;
+    const box = q("#bdPreview"); box.innerHTML = '<span class="hint">Membaca file…</span>'; q("#bdApplyExcel").disabled = true; plan = null;
+    const reader = new FileReader();
+    reader.onload = async (evt) => {
+      try{
+        const wb = XLSX.read(evt.target.result, { type: "array" });
+        const data = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: "", raw: false });
+        const hi = data.findIndex(r => r.some(c => /rfid|uid/i.test(String(c))));
+        if(hi === -1){ box.innerHTML = '<span style="color:var(--danger)">Header tidak ditemukan. Pakai kolom: RFID, Dokumen, PO.</span>'; return; }
+        const head = data[hi].map(c => String(c).trim().toLowerCase());
+        const col = (re) => head.findIndex(h => re.test(h));
+        const cR = col(/rfid|^uid$/), cD = col(/^(dokumen|no\.? ?dokumen|no\.? ?mutasi|doc)/), cP = col(/^(no\.? ?)?po$/);
+        if(cD === -1){ box.innerHTML = '<span style="color:var(--danger)">Kolom Dokumen tidak ditemukan.</span>'; return; }
+        const all = (await getMovementFilteredRows_("", "", "")); // semua log, tanpa filter
+        const latest = new Map();
+        all.rows.filter(bulkIsInb_).forEach(m => { const u = String(all.uidOf(m) || "").toUpperCase(); if(!u) return; const o = latest.get(u); if(!o || String(m.ts || "") > String(o.ts || "")) latest.set(u, m); });
+        const ok = [], bad = [], seen = new Set();
+        data.slice(hi + 1).forEach((r, i) => {
+          const uid = String(r[cR] || "").trim().toUpperCase(), doc = clean(r[cD]), po = cP === -1 ? "" : clean(r[cP]);
+          if(!uid && !doc) return;
+          if(!uid || !doc){ bad.push({ uid, alasan: !uid ? "RFID kosong" : "Dokumen kosong" }); return; }
+          if(seen.has(uid)){ bad.push({ uid, alasan: "RFID dobel di file" }); return; }
+          seen.add(uid);
+          const m = latest.get(uid);
+          if(!m){ bad.push({ uid, alasan: "RFID tidak ditemukan di log Inbound" }); return; }
+          ok.push({ m, doc, po, uid });
+        });
+        plan = ok;
+        box.innerHTML = `<div><b style="color:var(--success)">${ok.length}</b> baris siap diisi · <b style="color:var(--danger)">${bad.length}</b> ditolak</div>`
+          + (bad.length ? `<div style="max-height:110px; overflow:auto; margin-top:6px;" class="hint">${bad.slice(0, 50).map(x => E(x.uid || "(kosong)") + " — " + E(x.alasan)).join("<br>")}${bad.length > 50 ? `<br>…dan ${bad.length - 50} lainnya` : ""}</div>` : "");
+        q("#bdApplyExcel").disabled = !ok.length;
+      }catch(err){ console.error(err); box.innerHTML = '<span style="color:var(--danger)">Gagal membaca file: ' + E(err.message) + '</span>'; }
+    };
+    reader.readAsArrayBuffer(f);
+  };
+  q("#bdApplyExcel").onclick = async () => {
+    if(!plan || !plan.length) return;
+    if(!confirm(`Isi No. Dokumen pada ${plan.length} log Inbound sesuai file Excel?`)) return;
+    const btn = q("#bdApplyExcel"); btn.disabled = true;
+    try{
+      const n = await bulkApplyDoc_(plan);
+      toast(`✓ No. Dokumen disimpan pada ${n} log`, "good");
+      close(); refresh();
+    }catch(err){ console.error(err); toast("Gagal: " + err.message, "bad"); btn.disabled = false; }
+  };
+}
+document.getElementById("btnBulkDoc").onclick = () => { openBulkDocDialog_().catch(err => { console.error(err); toast("Gagal membuka dialog: " + err.message, "bad"); }); };
 /* ---- Hapus Inbound berlebih dari Tracking Movement: khusus Admin ----
    Efek: (1) unit pada baris stok yang terkait (id = ref_id log) dihapus dari stok, (2) log INBOUND ditandai "reverted"
    (tetap tersimpan sebagai jejak audit dan otomatis tidak dihitung di Rekap Inbound / analisa lain), (3) dicatat log DELETE,
