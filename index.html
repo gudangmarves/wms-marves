@@ -8846,7 +8846,7 @@ async function openBulkDocDialog_(){
         <input id="bdPo" class="input-sm" type="text" placeholder="No. PO (opsional, kosongkan = PO tidak diubah)" autocomplete="off" style="width:100%; margin-bottom:8px;">
         <label style="font-size:12px; display:flex; gap:6px; align-items:center; margin-bottom:12px;"><input id="bdOnlyEmpty" type="checkbox" checked> Hanya log yang No. Dokumennya masih kosong</label>
         <div class="hint" style="margin-bottom:10px;">Tips: ketik SKU / Bin / RFID / tanggal di kotak cari Tracking Movement dulu (mis. <b>GB-D-1-003</b>), lalu buka dialog ini agar hanya baris itu yang terpengaruh.</div>
-        <button class="btn btn-accent btn-sm" id="bdApplyFilter">Terapkan ke ${filtered.length} log</button>
+        <button class="btn btn-accent btn-sm" id="bdApplyFilter">Terapkan</button>
       </div>
 
       <div data-bd-pane="excel" style="display:none;">
@@ -8871,16 +8871,28 @@ async function openBulkDocDialog_(){
   const refresh = () => loadMovements(fText, fSd, fEd);
 
   // --- cara 1: semua hasil filter ---
+  const bdTargets_ = (doc, po) => {
+    let t = filtered;
+    if(q("#bdOnlyEmpty").checked) t = t.filter(x => !poNk_(x.docNo));
+    return doc ? t.filter(x => poNk_(x.docNo) !== doc || po) : t;
+  };
+  const bdLabel_ = () => {
+    const n = bdTargets_(clean(q("#bdDoc").value), clean(q("#bdPo").value)).length;
+    const b = q("#bdApplyFilter");
+    b.textContent = `Terapkan ke ${n} log` + (q("#bdOnlyEmpty").checked ? " (yang kosong saja)" : " (termasuk yang sudah ada dokumen)");
+    b.style.background = q("#bdOnlyEmpty").checked ? "" : "var(--warning)";
+  };
+  ["#bdDoc", "#bdPo"].forEach(id => q(id).addEventListener("input", bdLabel_));
+  q("#bdOnlyEmpty").addEventListener("change", bdLabel_);
+  bdLabel_();
   q("#bdApplyFilter").onclick = async () => {
     const doc = clean(q("#bdDoc").value), po = clean(q("#bdPo").value);
     if(!doc){ toast("Isi No. Dokumen dulu.", "warning"); return; }
-    let targets = filtered;
-    if(q("#bdOnlyEmpty").checked) targets = targets.filter(x => !poNk_(x.docNo));
-    targets = targets.filter(x => poNk_(x.docNo) !== doc || po);
+    const targets = bdTargets_(doc, po);
     if(!targets.length){ toast("Tidak ada log yang perlu diubah.", "warning"); return; }
     let mtWarn = "";
     try{ if(mtDoc_(doc)) mtWarn = "\n\nPERHATIAN: dokumen ini terdaftar di menu Mutasi. Hitungan \"Sudah Masuk\" di Mutasi TIDAK ikut berubah."; }catch(e){}
-    if(!confirm(`Isi No. Dokumen "${doc}"${po ? ` dan PO "${po}"` : ""} pada ${targets.length} log Inbound?${mtWarn}`)) return;
+    if(!confirm(`Isi No. Dokumen "${doc}"${po ? ` dan PO "${po}"` : ""} pada ${targets.length} log Inbound${q("#bdOnlyEmpty").checked ? " yang dokumennya masih kosong" : " (TERMASUK yang sudah punya dokumen, akan ditimpa)"}?${mtWarn}`)) return;
     const btn = q("#bdApplyFilter"); btn.disabled = true;
     try{
       const n = await bulkApplyDoc_(targets.map(m => ({ m, doc, po })));
