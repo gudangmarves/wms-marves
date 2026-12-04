@@ -1739,6 +1739,7 @@ section[id^="tab-"]:not(.hidden){animation:tabIn .22s var(--ease)}
              <div class="stat-card" style="margin:0; border-bottom: 3px solid var(--danger);">
                 <div class="num" id="dashKpiDead" style="color:var(--danger);">0</div>
                 <div class="lbl">Dead Stock SKU</div>
+                <div class="lbl" id="dashKpiDeadQty" style="text-transform:none; letter-spacing:0; margin-top:2px;">0 Qty</div>
              </div>
              <div class="stat-card" style="margin:0; border-bottom: 3px solid var(--danger);">
                 <div class="num" id="dashKpiDiscrepancy" style="color:var(--danger);">0</div>
@@ -6645,11 +6646,13 @@ function renderMovementAnalysisTable(query) {
 
   const filtered = getMovementAnalysisFilteredRows(query);
 
-  document.getElementById("maStatTotal").textContent = movementAnalysisCache.length;
-  document.getElementById("maStatFast").textContent = movementAnalysisCache.filter(d => d.category === "FAST MOVING").length;
-  document.getElementById("maStatSlow").textContent = movementAnalysisCache.filter(d => d.category === "SLOW MOVING").length;
-  document.getElementById("maStatDead").textContent = movementAnalysisCache.filter(d => d.category === "DEAD STOCK").length;
-  document.getElementById("maStatNew").textContent = movementAnalysisCache.filter(d => d.category === "BARU / BELUM TERJUAL" || d.category === "RESTOCK BARU").length;
+  // Chip menampilkan "jumlah SKU · total Qty" per kategori
+  const maSum_ = (fn) => { const a = movementAnalysisCache.filter(fn); return `${formatAccounting(a.length)} SKU · ${formatAccounting(a.reduce((t, d) => t + d.fisik, 0))} Qty`; };
+  document.getElementById("maStatTotal").textContent = maSum_(() => true);
+  document.getElementById("maStatFast").textContent = maSum_(d => d.category === "FAST MOVING");
+  document.getElementById("maStatSlow").textContent = maSum_(d => d.category === "SLOW MOVING");
+  document.getElementById("maStatDead").textContent = maSum_(d => d.category === "DEAD STOCK");
+  document.getElementById("maStatNew").textContent = maSum_(d => d.category === "BARU / BELUM TERJUAL" || d.category === "RESTOCK BARU");
 
   const cntEl = document.getElementById("maRowCount");
   if (cntEl) cntEl.innerHTML = `Menampilkan <b>${Math.min(filtered.length, 200)}</b> dari <b>${filtered.length}</b> SKU`;
@@ -8145,6 +8148,9 @@ async function loadDashboardReport() {
       await loadMovementAnalysis();
       const deadCount = movementAnalysisCache.filter(d => d.category === "DEAD STOCK").length;
       document.getElementById("dashKpiDead").textContent = formatAccounting(deadCount);
+      const deadQty = movementAnalysisCache.filter(d => d.category === "DEAD STOCK").reduce((a, d) => a + d.fisik, 0);
+      const deadQtyEl = document.getElementById("dashKpiDeadQty");
+      if (deadQtyEl) deadQtyEl.textContent = formatAccounting(deadQty) + " Qty";
 
       // Discrepancy KPI: hanya terisi jika data OH sudah pernah diupload di tab Discrepancy
       const diffCount = discrepancyDataCache.filter(d => d.remark !== "MATCH").length;
@@ -8181,10 +8187,22 @@ async function loadDashboardReport() {
 
       // ---- Chart 2: Kategori Stok (Fast/Slow/Dead/Baru) ----
       const catCounts = { "FAST MOVING": 0, "SLOW MOVING": 0, "DEAD STOCK": 0, "BARU / BELUM TERJUAL": 0, "RESTOCK BARU": 0 };
-      movementAnalysisCache.forEach(d => { if (catCounts[d.category] !== undefined) catCounts[d.category]++; });
+      const catQty = { "FAST MOVING": 0, "SLOW MOVING": 0, "DEAD STOCK": 0, "BARU / BELUM TERJUAL": 0, "RESTOCK BARU": 0 };
+      movementAnalysisCache.forEach(d => { if (catCounts[d.category] !== undefined) { catCounts[d.category]++; catQty[d.category] += d.fisik; } });
+      const catKeys = ["FAST MOVING", "SLOW MOVING", "DEAD STOCK", "BARU / BELUM TERJUAL", "RESTOCK BARU"];
+      const catNames = ['Fast Moving', 'Slow Moving', 'Dead Stock', 'Baru/Blm Terjual', 'Restock Baru'];
       renderDashChart('chartCategory', 'doughnut', {
-          labels: ['Fast Moving', 'Slow Moving', 'Dead Stock', 'Baru/Blm Terjual', 'Restock Baru'],
-          datasets: [{ data: [catCounts["FAST MOVING"], catCounts["SLOW MOVING"], catCounts["DEAD STOCK"], catCounts["BARU / BELUM TERJUAL"], catCounts["RESTOCK BARU"]], backgroundColor: ['#4caf82', '#d9a256', '#e07a7a', '#9aa7b5', '#5c3ebf'] }]
+          // label legend menampilkan SKU + Qty sekaligus
+          labels: catKeys.map((k, i) => `${catNames[i]} (${formatAccounting(catCounts[k])} SKU · ${formatAccounting(catQty[k])} Qty)`),
+          datasets: [{ data: catKeys.map(k => catCounts[k]), backgroundColor: ['#4caf82', '#d9a256', '#e07a7a', '#9aa7b5', '#5c3ebf'] }]
+      }, {
+          plugins: {
+              legend: { display: true, position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } },
+              tooltip: { callbacks: { label: (ctx) => {
+                  const k = catKeys[ctx.dataIndex];
+                  return [`${catNames[ctx.dataIndex]}`, `SKU: ${formatAccounting(catCounts[k])}`, `Qty: ${formatAccounting(catQty[k])}`];
+              } } }
+          }
       });
 
       // ---- Chart 3: Top 10 SKU by Qty (label = SKU + Nama Barang, angka Qty selalu tampil di ujung bar) ----
@@ -8284,9 +8302,9 @@ async function loadDashboardReport() {
       // Simpan snapshot data untuk tombol Export Excel
       dashReportCache = {
           generatedAt: new Date(),
-          kpi: { totalSku, totalQty, binsUsed: binsUsed.size, inbound30, outbound30, emptyBinCount, deadCount, diffCount },
+          kpi: { totalSku, totalQty, binsUsed: binsUsed.size, inbound30, outbound30, emptyBinCount, deadCount, deadQty, diffCount },
           topSkus: topSkus.map(([sku, info]) => ({ sku, nama: info.nama || 'TIDAK DIKENALI', qty: info.qty })),
-          catCounts,
+          catCounts, catQty,
           rak: rakLabels.map((r, i) => ({ rak: r, qty: rakData[i] })),
           trend: days.map((d, i) => ({ tanggal: d, inbound: inboundSeries[i], outbound: outboundSeries[i] })),
           opname: {
@@ -8316,6 +8334,7 @@ function exportDashboardReportExcel() {
       { "KPI": "Outbound (30 Hari)", "Nilai": d.kpi.outbound30 },
       { "KPI": "Bin Kosong", "Nilai": d.kpi.emptyBinCount },
       { "KPI": "Dead Stock SKU", "Nilai": d.kpi.deadCount },
+      { "KPI": "Dead Stock Qty", "Nilai": d.kpi.deadQty },
       { "KPI": "SKU Selisih", "Nilai": d.kpi.diffCount },
   ]);
   XLSX.utils.book_append_sheet(wb, wsKpi, "Ringkasan KPI");
@@ -8324,7 +8343,7 @@ function exportDashboardReportExcel() {
   XLSX.utils.book_append_sheet(wb, wsTop, "Top 10 SKU");
 
   const catLabelMap = { "FAST MOVING": "Fast Moving", "SLOW MOVING": "Slow Moving", "DEAD STOCK": "Dead Stock", "BARU / BELUM TERJUAL": "Baru / Belum Terjual", "RESTOCK BARU": "Restock Baru" };
-  const wsCat = XLSX.utils.json_to_sheet(Object.keys(catLabelMap).map(k => ({ "Kategori": catLabelMap[k], "Jumlah SKU": d.catCounts[k] || 0 })));
+  const wsCat = XLSX.utils.json_to_sheet(Object.keys(catLabelMap).map(k => ({ "Kategori": catLabelMap[k], "Jumlah SKU": d.catCounts[k] || 0, "Total Qty": (d.catQty && d.catQty[k]) || 0 })));
   XLSX.utils.book_append_sheet(wb, wsCat, "Kategori Stok");
 
   const wsRak = XLSX.utils.json_to_sheet(d.rak.map(x => ({ "Rak": x.rak, "Qty": x.qty })));
