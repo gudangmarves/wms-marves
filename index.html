@@ -1234,6 +1234,7 @@ section[id^="tab-"]:not(.hidden){animation:tabIn .22s var(--ease)}
               <select id="tgDir" class="input-sm" style="margin-bottom: 10px; font-weight: bold;">
                 <option value="BESAR_RTS">Gudang Besar → Gudang RTS</option>
                 <option value="RTS_BESAR">Gudang RTS → Gudang Besar (pengembalian)</option>
+                <option value="BESAR_BESAR">Gudang Besar → Gudang Besar (antar Bin GB-, mis. GB-A-1-001 → GB-D-1-001)</option>
               </select>
               <div style="display: flex; gap: 10px; margin-bottom: 10px;">
                 <input id="tgBinFromInput" class="bin-input input-sm" type="text" placeholder="Bin Asal (wajib untuk scan SKU)" autocomplete="off" style="margin-bottom: 0; flex: 1;">
@@ -1241,7 +1242,7 @@ section[id^="tab-"]:not(.hidden){animation:tabIn .22s var(--ease)}
               </div>
               <input id="tgDocNo" class="input-sm" type="text" placeholder="No. Dokumen Transfer (Opsional)" autocomplete="off" style="margin-bottom: 10px;">
               <input id="tgScanInput" class="scan-input" type="text" placeholder="Tembak barcode SKU / RFID..." autocomplete="off">
-              <div class="hint" style="margin-top:10px;">Item ditampung dulu di Staging. Stok baru berpindah gudang setelah klik "Eksekusi Transfer Gudang". Scan RFID tidak wajib mengisi Bin Asal.</div>
+              <div class="hint" style="margin-top:10px;">Item ditampung dulu di Staging. Stok baru berpindah gudang setelah klik "Eksekusi Transfer Gudang". Scan RFID tidak wajib mengisi Bin Asal. Mode <b>Gudang Besar → Gudang Besar</b> hanya memindahkan barang antar Bin GB- (Bin Tujuan wajib berawalan GB- dan harus berbeda dari Bin Asal).</div>
               <div id="tgScanResult"></div>
             </div>
           </div>
@@ -4842,7 +4843,12 @@ let sessionTGScans = [];
 let tgStats = { done: 0, notfound: 0 };
 let _tgChain = Promise.resolve();
 
-function tgDir_(){ return document.getElementById("tgDir").value === "RTS_BESAR" ? { from: WH_RTS, to: WH_BESAR } : { from: WH_BESAR, to: WH_RTS }; }
+function tgDir_(){
+  const v = document.getElementById("tgDir").value;
+  if(v === "RTS_BESAR") return { from: WH_RTS, to: WH_BESAR };
+  if(v === "BESAR_BESAR") return { from: WH_BESAR, to: WH_BESAR }; // pindah antar bin di Gudang Besar
+  return { from: WH_BESAR, to: WH_RTS };
+}
 function renderTGFlow_(){
   const d = tgDir_();
   document.getElementById("tgFlow").innerHTML = '<span class="badge ' + (d.from === WH_BESAR ? 'warning' : 'muted') + '">' + WH_LABEL_[d.from].toUpperCase() + '</span><span class="arrow">→</span><span class="badge ' + (d.to === WH_BESAR ? 'warning' : 'good') + '">' + WH_LABEL_[d.to].toUpperCase() + '</span>';
@@ -4902,6 +4908,7 @@ async function handleTGScanCore(sku, uid){
       cand = inBin.find(r => whOf_(r) === dir.from) || null;
       if(!cand){ fail(inBin.length ? "Stok SKU ini di Bin " + fromBin + " berada di " + WH_LABEL_[whOf_(inBin[0])] + ", bukan di " + WH_LABEL_[dir.from] + "." : "Stok SKU ini tidak ditemukan / sudah habis di Bin " + fromBin + "."); return; }
     }
+    if(dir.from === WH_BESAR && dir.to === WH_BESAR && (cand.bin || '-').toUpperCase() === toBin){ fail("Barang sudah berada di Bin " + toBin + ". Bin Tujuan harus berbeda dengan Bin Asal."); return; }
     if(U && fromBin && (cand.bin || '-').toUpperCase() !== fromBin) toast("RFID " + U + " tercatat di Bin " + (cand.bin || '-') + " (bukan " + fromBin + "); dipindahkan dari Bin " + (cand.bin || '-') + ".", "warning");
     sessionTGScans.push({ stagingId: generateID(), rowId: cand.id, sku: cand.sku, nama: cand.nama || 'N/A', uid: cand.uid || null, fromBin: cand.bin || '-', toBin, fromWh: dir.from, toWh: dir.to, doc, ts: new Date().toISOString() });
     box.innerHTML = '<div class="result found"><div class="sku"><span class="badge muted">' + escUid_(WH_LABEL_[dir.from]) + ': ' + escUid_(cand.bin || '-') + '</span> <span class="badge transfer">' + escUid_(WH_LABEL_[dir.to]) + ': ' + escUid_(toBin) + '</span> ' + escUid_(cand.sku) +
@@ -4939,6 +4946,7 @@ document.getElementById("btnExecTG").onclick = async () => {
     for(const it of sessionTGScans){
       const row = await idbGetScanById_(it.rowId);
       if(!row || row.type === 'OUT' || whOf_(row) !== it.fromWh){ skipped++; continue; } // berubah sejak di-staging
+      if(it.fromWh === it.toWh && (row.bin || '-') !== it.fromBin){ skipped++; continue; } // antar bin di gudang yang sama: bin sudah berubah
       const fromBin = row.bin || '-';
       row.wh = it.toWh;
       row.bin = it.toBin;
