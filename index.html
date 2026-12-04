@@ -11062,17 +11062,38 @@ document.getElementById("usrImport").addEventListener("change", (e) => {
       // terbaru masih memuatnya (barang sudah keluar, tapi status di Desty belum berubah). Dicocokkan per Channel + No Pesanan + SKU.
       const doneQty = {};
       doneLog.forEach(l => { if (!l.ord) return; const k = platOf(l.channel) + "|" + l.ord + "|" + String(l.sku).toUpperCase(); doneQty[k] = (doneQty[k] || 0) + (l.qty || 0); });
-      let skipDone = 0;
-      const outFinal = out.map(r => {
+      let skipDone = 0, restoredN = 0;
+      const skippedKeys = {}, skipList = [];
+      let outFinal = out.map(r => {
         if (!r.ord) return r;
         const k = platOf(r.channel) + "|" + r.ord + "|" + r.sku.toUpperCase(), d = doneQty[k] || 0;
         if (!d) return r;
         const t = Math.min(d, r.qty); doneQty[k] = d - t; skipDone += t;
+        skippedKeys[k] = (skippedKeys[k] || 0) + t; skipList.push(r.ord + " (" + r.sku + " ×" + t + ")");
         return Object.assign({}, r, { qty: r.qty - t });
       }).filter(r => r.qty > 0);
+      // Pesanan yang sudah diklik Selesai tapi MASIH ada di file upload = kemungkinan belum benar-benar diproses.
+      // Tawarkan: tampilkan kembali di Pendingan + batalkan status Selesai-nya (riwayat & pengurang stok ikut dikoreksi).
+      if (skipDone > 0){
+        const sample = skipList.slice(0, 12).join("\n") + (skipList.length > 12 ? "\n... dan " + (skipList.length - 12) + " lainnya" : "");
+        if (confirm(skipList.length + " baris (" + skipDone + " pcs) sudah pernah diklik \"Selesai\" tetapi MASIH ada di file upload ini (kemungkinan belum benar-benar diproses):\n\n" + sample + "\n\nTampilkan kembali di Pendingan dan batalkan status Selesai-nya?\n\nOK = tampilkan kembali\nBatal = tetap disembunyikan")){
+          const need = Object.assign({}, skippedKeys);
+          for (let i = doneLog.length - 1; i >= 0; i--){
+            const l = doneLog[i]; if (!l || !l.ord) continue;
+            const k = platOf(l.channel) + "|" + l.ord + "|" + String(l.sku).toUpperCase(), n = need[k]; if (!n) continue;
+            const t = Math.min(n, l.qty || 0); if (t <= 0) continue;
+            l.qty -= t; need[k] -= t;
+            const sk = String(l.sku).toUpperCase();
+            if (hold[sk]){ hold[sk].n = Math.max(0, (hold[sk].n || 0) - t); if (hold[sk].n <= 0) delete hold[sk]; }
+            if (l.qty <= 0) doneLog.splice(i, 1);
+          }
+          outFinal = out.map(r => Object.assign({}, r));
+          restoredN = skipDone; skipDone = 0;
+        }
+      }
       const oldCount = rows.length;
       rows = outFinal.map(r => Object.assign({}, r)); ledger = {}; undoSnap = null; chan = "all"; persist();
-      toast(`✓ Data pendingan diperbarui: ${rows.length} baris dimuat dari file baru` + (skipDone ? ` (${skipDone} pcs dilewati karena sudah diklik Selesai)` : "") + (oldCount ? ` (${oldCount} baris data lama dihapus)` : "") + (giftN ? ` ${giftN} baris barang gratis dilewati.` : "") + "." + (rows.some(r => r.ord) ? "" : " ⚠ Kolom No Pesanan tidak ditemukan di file, jadi ditampilkan per baris."), "good");
+      toast(`✓ Data pendingan diperbarui: ${rows.length} baris dimuat dari file baru` + (skipDone ? ` (${skipDone} pcs dilewati karena sudah diklik Selesai)` : "") + (restoredN ? ` (${restoredN} pcs yang sebelumnya diklik Selesai ditampilkan kembali & status Selesai dibatalkan)` : "") + (oldCount ? ` (${oldCount} baris data lama dihapus)` : "") + (giftN ? ` ${giftN} baris barang gratis dilewati.` : "") + "." + (rows.some(r => r.ord) ? "" : " ⚠ Kolom No Pesanan tidak ditemukan di file, jadi ditampilkan per baris."), "good");
       render(); checkRestock(true);
     } catch(err){ console.error(err); toast("Gagal membaca file: " + err.message, "bad"); }
   };
