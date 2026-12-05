@@ -8607,7 +8607,14 @@ async function getMovementFilteredRows_(filterText = "", startDate = "", endDate
   const uidOf = (r) => r.uid || (r.ref_id ? uidByRef.get(r.ref_id) : "") || "";
 
   const tokens = String(filterText || "").toLowerCase().split(/\s+/).filter(Boolean);
-  if (tokens.length) {
+  // Jika teks yang diketik persis sama dengan sebuah SKU (mis. "039361 10"), cari HANYA di kolom SKU / RFID sebagai satu frasa utuh.
+  // Tanpa ini, "039361" dan "10" dicari terpisah di semua kolom, sehingga "10" ikut cocok dengan tanggal (bulan Oktober) dan baris SKU lain ikut tampil.
+  const fullQ = tokens.join(" ");
+  const skuNorm = (v) => String(v || "").toLowerCase().split(/\s+/).filter(Boolean).join(" ");
+  const isExactSku = fullQ !== "" && validRows.some(r => skuNorm(r.sku) === fullQ);
+  if (isExactSku) {
+    validRows = validRows.filter(r => skuNorm(r.sku) === fullQ || String(uidOf(r) || "").toLowerCase() === fullQ);
+  } else if (tokens.length) {
     validRows = validRows.filter(r => {
       const d = r.ts ? new Date(r.ts) : null;
       const okDate = d && !isNaN(d);
@@ -8618,7 +8625,7 @@ async function getMovementFilteredRows_(filterText = "", startDate = "", endDate
         okDate ? d.toLocaleString("id-ID") : "",
         okDate ? `${pad(d.getDate())}/${pad(d.getMonth()+1)}/${d.getFullYear()} ${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}` : "",
         r.type, MOVE_TYPE_LABEL_[r.type], (isOpname && (r.type === 'INBOUND' || r.type === 'OUTBOUND')) ? 'so pi opname' : '',
-        r.bin, r.sku, uidOf(r), r.nama, r.remark, r.docNo, r.by, r.ref_id, status
+        r.bin, r.sku, uidOf(r), r.nama, r.remark, r.docNo, r.by, status
       ].join(" | ").toLowerCase();
       return tokens.every(t => hay.includes(t));
     });
