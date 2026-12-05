@@ -4131,12 +4131,16 @@ async function openLoanByUid_(){
   open.forEach(m => { if(m.uid) byUid.set(normUid_(m.uid), m); });
   return byUid;
 }
+let _execInboundBusy_ = false; // kunci anti-klik ganda: eksekusi kedua yang berjalan bersamaan akan mencatat movement dobel
 document.getElementById("btnExecInbound").onclick = async () => {
+  if (_execInboundBusy_) { toast("Eksekusi Inbound sedang berjalan, tunggu selesai.", "bad"); return; }
   if (sessionInboundScans.length === 0) { toast("Data Staging Inbound kosong!", "bad"); return; }
   const badGB = sessionInboundScans.filter(x => (x.wh === WH_BESAR) !== isGBBin_(x.bin));
   if (badGB.length) { toast(badGB.length + " item Inbound tidak valid (Gudang Besar wajib Bin GB-, Bin GB- wajib Gudang Besar). Bersihkan staging lalu scan ulang.", "bad"); return; }
   const nBesarIn = sessionInboundScans.filter(x => x.wh === WH_BESAR).length;
   if (!confirm(`Eksekusi ${sessionInboundScans.length} item dari Staging ke Data Induk?\n\nGudang RTS: ${sessionInboundScans.length - nBesarIn} item\nGudang Besar: ${nBesarIn} item` + (nBesarIn ? "\n\nBarang di Gudang Besar tidak bisa langsung di-outbound; harus lewat Transfer Gudang." : ""))) return;
+  _execInboundBusy_ = true;
+  const _btnEx = document.getElementById("btnExecInbound"); if (_btnEx) _btnEx.disabled = true;
   try {
       invalidateUidIndex();
       const uidIdx = await getUidIndex();
@@ -4181,6 +4185,9 @@ document.getElementById("btnExecInbound").onclick = async () => {
   } catch (err) {
       console.error(err);
       toast("Gagal eksekusi Inbound: " + err.message, "bad");
+  } finally {
+      _execInboundBusy_ = false;
+      const _b = document.getElementById("btnExecInbound"); if (_b) _b.disabled = false;
   }
 };
 
