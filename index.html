@@ -1244,6 +1244,7 @@ section[id^="tab-"]:not(.hidden){animation:tabIn .22s var(--ease)}
               <input id="tgScanInput" class="scan-input" type="text" placeholder="Tembak barcode SKU / RFID..." autocomplete="off">
               <div class="hint" style="margin-top:10px;">Item ditampung dulu di Staging. Stok baru berpindah gudang setelah klik "Eksekusi Transfer Gudang". Scan RFID tidak wajib mengisi Bin Asal. Mode <b>Gudang Besar → Gudang Besar</b> hanya memindahkan barang antar Bin GB- (Bin Tujuan wajib berawalan GB- dan harus berbeda dari Bin Asal).</div>
               <div id="tgScanResult"></div>
+              <button class="btn btn-sm" id="btnRepairWh" type="button" style="margin-top:10px;" title="Samakan field gudang (wh) dengan awalan nama bin: GB- = Gudang Besar, selain itu = RTS">🔧 Cek &amp; Perbaiki Gudang vs Bin</button>
             </div>
           </div>
 
@@ -4926,6 +4927,29 @@ async function handleTGScanCore(sku, uid){
   scanEl.focus();
 }
 
+// Perbaikan data: samakan field wh dengan awalan bin (GB- = BESAR, lainnya = RTS) untuk stok aktif yang tidak cocok.
+document.getElementById("btnRepairWh").onclick = async () => {
+  try {
+    const rows = (await idbGetAllScans()).filter(r => r && r.type !== 'OUT');
+    const bad = rows.filter(r => isGBBin_(r.bin) !== isBesar_(r));
+    if(!bad.length){ toast("Semua stok sudah konsisten (gudang sesuai awalan bin).", "good"); return; }
+    const toBesar = bad.filter(r => isGBBin_(r.bin)).length, toRts = bad.length - toBesar;
+    const sample = bad.slice(0, 10).map(r => (r.uid || r.sku) + " @ " + (r.bin || '-') + " (wh " + whOf_(r) + ")").join("\n");
+    if(!confirm("Ditemukan " + bad.length + " stok yang gudangnya tidak cocok dengan bin:\n- " + toBesar + " di bin GB- tapi tercatat RTS -> jadi Gudang Besar\n- " + toRts + " di bin non-GB tapi tercatat Besar -> jadi Gudang RTS\n\nContoh:\n" + sample + (bad.length > 10 ? "\n..." : "") + "\n\nPerbaiki sekarang?")) return;
+    let n = 0;
+    for(const r of bad){
+      const from = whOf_(r), to = isGBBin_(r.bin) ? WH_BESAR : WH_RTS;
+      r.wh = to;
+      await putScanRow_(r);
+      await recordMovement(r.id, "TRANSFER_GUDANG", r.sku, r.nama || "", (r.bin || '-') + " (" + from + ") -> " + (r.bin || '-') + " (" + to + ")", "Perbaikan data: gudang disamakan dengan awalan bin", "", r.uid);
+      n++;
+    }
+    invalidateUidIndex();
+    if(!document.getElementById("tab-search").classList.contains("hidden")) performAdvSearch(document.getElementById("advSearchInput").value);
+    toast("✓ " + n + " stok diperbaiki.", "good");
+  } catch(err){ console.error(err); toast("Gagal memperbaiki data gudang", "bad"); }
+};
+
 document.getElementById("tgScanInput").addEventListener("keydown", async (e) => {
   if(e.key !== "Enter") return;
   const el = e.target, raw = el.value.trim();
@@ -5001,6 +5025,22 @@ async function handleTransferScanCore(sku, uid) {
       const candidate = uidNorm
           ? validRows.find(r => r.type !== 'OUT' && r.uid && normUid_(r.uid) === uidNorm && (r.bin || '-').toUpperCase() === fromBin && !stagedRowIds.has(r.id))
           : validRows.find(r => r.type !== 'OUT' && r.sku && r.sku.trim().toUpperCase() === skuNorm && (r.bin || '-').toUpperCase() === fromBin && !stagedRowIds.has(r.id));
+
+      if (candidate && isGBBin_(toBin) !== isBesar_(candidate)) {
+          const msg = isBesar_(candidate)
+              ? 'Barang ini di Gudang Besar, Bin Tujuan harus berawalan GB-. Untuk pindah ke RTS gunakan menu Transfer Gudang.'
+              : 'Barang ini tercatat di Gudang RTS, tidak boleh dipindah ke Bin GB- lewat Transfer Bin. Gunakan menu Transfer Gudang (RTS → Gudang Besar).';
+          resultBox.innerHTML = `<div class="result notfound">
+            <div class="sku"><span class="badge muted">DARI: ${escUid_(fromBin)}</span> <span class="badge transfer">KE: ${escUid_(toBin)}</span> ${escUid_(sku)}</div>
+            <div class="nama">${escUid_(msg)}</div>
+            <div style="margin-top:4px"><span class="badge bad">⚠ DITOLAK</span></div>
+          </div>`;
+          tfStats.notfound++;
+          document.getElementById("tfStatNotFound").textContent = tfStats.notfound;
+          scanBeep("bad");
+          tfScanInput.focus();
+          return;
+      }
 
       if (!candidate) {
           resultBox.innerHTML = `<div class="result notfound">
@@ -5095,6 +5135,7 @@ document.getElementById("btnExecTransfer").onclick = async () => {
           const validRows = rows.filter(r => r !== null && r !== undefined);
           const target = validRows.find(r => r.id === item.rowId && r.type !== 'OUT');
           if (!target) continue; // item sudah tidak ada (kemungkinan sudah keluar/berubah sejak di-staging)
+          if (isGBBin_(item.toBin) !== isBesar_(target)) continue; // lintas gudang: harus lewat Transfer Gudang
 
           target.bin = item.toBin;
           await new Promise((res) => {
