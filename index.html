@@ -8879,15 +8879,18 @@ async function editMovementDoc_(moveId){
   const oldDoc = poNk_(m.docNo);
   const isInb = (x) => x && !x.reverted && (x.type === "INBOUND" || x.type === "REJECT") && !String(x.ref_id || "").startsWith("OPNAME_");
   const group = oldDoc ? moves.filter(x => isInb(x) && poNk_(x.docNo) === oldDoc) : [m];
-  const ans = prompt(`Edit No. Dokumen\n\nSKU: ${m.sku || "-"}\nNama: ${m.nama || "-"}\nNo. Dokumen sekarang: ${oldDoc || "(kosong)"}\n\nIsi No. Dokumen yang BENAR.\nKosongkan untuk melepas No. Dokumen.\n\n(Jumlah stok barang TIDAK berubah.)`, oldDoc);
+  const ans = prompt(`Edit No. Dokumen\n\nSKU: ${m.sku || "-"}\nNama: ${m.nama || "-"}\nNo. PO: ${poOfRemark_(m.remark) || "(kosong)"}\nNo. Dokumen sekarang: ${oldDoc || "(kosong)"}\n\nIsi No. Dokumen yang BENAR.\nKosongkan untuk melepas No. Dokumen.\n\n(Jumlah stok barang TIDAK berubah.)`, oldDoc);
   if(ans === null) return;
   const newDoc = poNk_(ans).replace(/[<>"'`\\|]/g, "");
   if(newDoc === oldDoc){ toast("No. Dokumen baru sama dengan yang lama.", "warning"); return; }
   let targets = [m];
   if(group.length > 1){
-    const sc = prompt(`Ada ${group.length} log Inbound dengan Dokumen ${oldDoc}.\n\nBerlaku untuk?\n1 = baris ini saja\n2 = semua ${group.length} log tersebut\n\nKetik 1 atau 2 (batal = klik Cancel).`, "1");
+    const thisPo = poOfRemark_(m.remark);
+    const groupPo = group.filter(x => poOfRemark_(x.remark) === thisPo);
+    const sc = prompt(`Ada ${group.length} log Inbound dengan Dokumen ${oldDoc}.\n\nBerlaku untuk?\n1 = baris ini saja\n2 = SEMUA ${group.length} log berdokumen ${oldDoc} (PO apa pun)\n3 = hanya ${groupPo.length} log berdokumen ${oldDoc} DAN PO ${thisPo || "(kosong)"}\n\nKetik 1, 2 atau 3 (batal = klik Cancel).`, "3");
     if(sc === null) return;
     if(String(sc).trim() === "2") targets = group;
+    else if(String(sc).trim() === "3") targets = groupPo;
     else if(String(sc).trim() !== "1"){ toast("Pilihan tidak valid, tidak ada yang diubah.", "warning"); return; }
   }
   let mtWarn = "";
@@ -8965,6 +8968,7 @@ async function openBulkDocDialog_(){
           Log Inbound/Reject yang cocok: <b>${filtered.length}</b> (belum ada dokumen: <b>${noDoc}</b>)</div>
         <input id="bdDoc" class="input-sm" type="text" placeholder="No. Dokumen" autocomplete="off" style="width:100%; margin-bottom:8px;">
         <input id="bdPo" class="input-sm" type="text" placeholder="No. PO (opsional, kosongkan = PO tidak diubah)" autocomplete="off" style="width:100%; margin-bottom:8px;">
+        <input id="bdOld" class="input-sm" type="text" placeholder="Hanya yang dokumen lamanya = (opsional, mis. IT.2026.11.00054)" autocomplete="off" style="width:100%; margin-bottom:8px;">
         <label style="font-size:12px; display:flex; gap:6px; align-items:center; margin-bottom:12px;"><input id="bdOnlyEmpty" type="checkbox" checked> Hanya log yang No. Dokumennya masih kosong</label>
         <div class="hint" style="margin-bottom:10px;">Tips: ketik SKU / Bin / RFID / tanggal di kotak cari Tracking Movement dulu (mis. <b>GB-D-1-003</b>), lalu buka dialog ini agar hanya baris itu yang terpengaruh.</div>
         <button class="btn btn-accent btn-sm" id="bdApplyFilter">Terapkan</button>
@@ -8995,6 +8999,8 @@ async function openBulkDocDialog_(){
   const bdTargets_ = (doc, po) => {
     let t = filtered;
     if(q("#bdOnlyEmpty").checked) t = t.filter(x => !poNk_(x.docNo));
+    const old = clean(q("#bdOld").value);
+    if(old) t = t.filter(x => poNk_(x.docNo) === old);
     return doc ? t.filter(x => poNk_(x.docNo) !== doc || po) : t;
   };
   const bdLabel_ = () => {
@@ -9003,7 +9009,7 @@ async function openBulkDocDialog_(){
     b.textContent = `Terapkan ke ${n} log` + (q("#bdOnlyEmpty").checked ? " (yang kosong saja)" : " (termasuk yang sudah ada dokumen)");
     b.style.background = q("#bdOnlyEmpty").checked ? "" : "var(--warning)";
   };
-  ["#bdDoc", "#bdPo"].forEach(id => q(id).addEventListener("input", bdLabel_));
+  ["#bdDoc", "#bdPo", "#bdOld"].forEach(id => q(id).addEventListener("input", bdLabel_));
   q("#bdOnlyEmpty").addEventListener("change", bdLabel_);
   bdLabel_();
   q("#bdApplyFilter").onclick = async () => {
