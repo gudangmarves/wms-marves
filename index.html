@@ -4192,6 +4192,12 @@ document.getElementById("btnExecInbound").onclick = async () => {
   }
 };
 
+// Kunci antar-tab: dua tab di browser yang sama tidak bisa mengeksekusi Inbound bersamaan
+(function(){
+  const b = document.getElementById("btnExecInbound"), run = b.onclick;
+  if (navigator.locks) b.onclick = () => navigator.locks.request("wms_exec_inbound", () => run());
+})();
+
 // Render Data Staging Inbound Sesi Ini langsung dari sessionInboundScans (in-memory) — BUKAN dari
 // Data Induk — karena item yang discan di sini belum tersimpan ke Data Induk sampai operator
 // menekan "🚀 Eksekusi Inbound". Pola ini sama seperti Cycle Count Bin & Transfer Bin.
@@ -8697,6 +8703,18 @@ async function loadMovements(filterSku = "", startDate = "", endDate = "") {
   try {
       const { rows: validRows, uidOf: uidOf_ } = await getMovementFilteredRows_(filterSku, startDate, endDate);
 
+      // Tandai log Inbound ganda: RFID sama, belum dibatalkan, selisih waktu <= 2 menit
+      const dupMap_ = new Map(), lastByUid_ = new Map();
+      validRows.filter(r => r.type === 'INBOUND' && !r.reverted && uidOf_(r))
+        .sort((a, b) => String(a.ts).localeCompare(String(b.ts)))
+        .forEach(r => {
+          const u = String(uidOf_(r)).toUpperCase(), p = lastByUid_.get(u);
+          if (p && new Date(r.ts) - new Date(p.ts) <= 120000) {
+            const same = !!r.ref_id && r.ref_id === p.ref_id;
+            [p, r].forEach(x => dupMap_.set(x.id, same || dupMap_.get(x.id) === true));
+          }
+          lastByUid_.set(u, r);
+        });
       const statQty = document.getElementById("statMoveQty");
       if(statQty) statQty.textContent = validRows.length;
 
@@ -8756,7 +8774,7 @@ async function loadMovements(filterSku = "", startDate = "", endDate = "") {
           <td style="font-weight:bold;">${r.bin || '-'}</td>
           <td class="sku">${r.sku || '-'}</td>
           <td class="sku">${uidOf_(r) ? escUid_(uidOf_(r)) : '<span class="hint">-</span>'}</td>
-          <td>${safeRemark}${safeDocNo ? ` <span class="badge transfer">DOK: ${safeDocNo}</span>` : ''} <br> <span class="mv-nama">${safeNama}</span></td>
+          <td>${safeRemark}${safeDocNo ? ` <span class="badge transfer">DOK: ${safeDocNo}</span>` : ''}${dupMap_.has(r.id) ? (dupMap_.get(r.id) ? ' <span class="badge bad" title="Dua log menunjuk data stok yang sama. Jangan hapus lewat tombol tempat sampah: stoknya bisa ikut hilang.">RFID GANDA (stok sama)</span>' : ' <span class="badge bad" title="Cek jumlah unit di Pencarian Barang sebelum menghapus.">RFID GANDA</span>') : ''} <br> <span class="mv-nama">${safeNama}</span></td>
           <td>${r.by ? escUid_(r.by) : '<span class="hint">-</span>'}</td>
           <td class="c" style="white-space:nowrap;">${aksiHtml}</td>
         `;
