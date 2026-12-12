@@ -1286,7 +1286,7 @@ section[id^="tab-"]:not(.hidden){animation:tabIn .22s var(--ease)}
           </div>
           <div style="overflow:auto; max-height:65vh;">
             <table style="width:100%;">
-              <thead><tr><th>SKU</th><th>Nama Barang</th><th>Inbound</th><th>Retur</th><th>Reject</th><th>Transfer ke RTS</th><th>Ubah di Marketplace</th><th>Stok RTS</th><th>Bin / Dokumen</th><th>Masuk Terakhir</th><th id="mktWhen" style="display:none;">Diupdate</th><th>Aksi</th></tr></thead>
+              <thead><tr><th>SKU</th><th>Nama Barang</th><th>Inbound</th><th>Retur</th><th>Reject</th><th>Transfer ke RTS</th><th>Sudah Out</th><th>Ubah di Marketplace</th><th>Stok RTS</th><th>Bin / Dokumen</th><th>Masuk Terakhir</th><th id="mktWhen" style="display:none;">Diupdate</th><th>Aksi</th></tr></thead>
               <tbody id="mktBody"></tbody>
             </table>
           </div>
@@ -11370,17 +11370,28 @@ document.getElementById("usrImport").addEventListener("change", (e) => {
       const d = new Date(); d.setHours(0,0,0,0);
       start = { id: "mkt|since", ts: d.toISOString() }; await put([start]);
     }
-    const moves = (await idbGetAllMovements()).filter(m => m && ["INBOUND","RETUR","REJECT","REJECT_RESTORE","TRANSFER_GUDANG"].includes(m.type) && String(m.ts) >= start.ts);
-    return { moves, marks };
+    const all = await idbGetAllMovements();
+    // Unit yang sudah keluar (dicocokkan per RFID, atau ID stok bila tanpa RFID)
+    const outs = new Map();
+    all.filter(m => m && !m.reverted && (m.type === "OUTBOUND" || m.type === "SALES")).forEach(m => {
+      const u = unit(m); if(!u) return;
+      if(!outs.has(u)) outs.set(u, []); outs.get(u).push(String(m.ts));
+    });
+    const moves = all.filter(m => m && ["INBOUND","RETUR","REJECT","REJECT_RESTORE","TRANSFER_GUDANG"].includes(m.type) && String(m.ts) >= start.ts);
+    return { moves, marks, outs };
   }
 
-  function group(list, marks){
+  const unit = m => normUid_(m.uid) || m.ref_id || "";
+
+  function group(list, marks, outs){
+    const used = new Set(); // satu outbound hanya memotong satu kali
     const g = new Map();
     list.forEach(m => {
       const sku = String(m.sku).trim().toUpperCase(), mk = marks && marks.get("mkt|" + m.id);
       const k = mk ? sku + "|" + String(mk.ts).slice(0,19) + "|" + (mk.by || "") : sku;
       let x = g.get(k);
-      if(!x) g.set(k, x = { sku, nama: m.nama, at: mk ? String(mk.ts) : "", by: mk ? mk.by || "" : "", stokAt: mk ? mk.stok : undefined, TRF: 0, net: 0, wait: 0, INBOUND: 0, RETUR: 0, REJECT: 0, bins: new Set(), docs: new Set(), ts: "", ids: [] });
+      if(!x) g.set(k, x = { sku, nama: m.nama, at: mk ? String(mk.ts) : "", by: mk ? mk.by || "" : "", stokAt: mk ? mk.stok : undefined, TRF: 0, net: 0, wait: 0, INBOUND: 0, RETUR: 0, REJECT: 0, OUT: 0, bins: new Set(), docs: new Set(), ts: "", ids: [] });
+      const before = x.net;
       // Perubahan stok marketplace = perubahan stok Gudang RTS
       const parts = String(m.bin || "").split(" -> "), moved = parts.length > 1;
       if(m.type === "TRANSFER_GUDANG"){
@@ -11395,6 +11406,11 @@ document.getElementById("usrImport").addEventListener("change", (e) => {
         x[m.type]++;
         if(isGBBin_(m.bin)) x.wait++; else x.net++;
       }
+      // Barang yang menambah stok tetapi sudah di-outbound tidak perlu ditambah lagi
+      if(x.net > before && m.type !== "REJECT_RESTORE"){
+        const u = unit(m), t = (outs && outs.get(u) || []).find(t => t >= String(m.ts) && (!mk || t <= String(mk.ts)) && !used.has(u + t));
+        if(t){ used.add(u + t); x.OUT++; x.net--; }
+      }
       x.nama = x.nama || m.nama;
       x.ids.push(m.id); if(m.bin) x.bins.add(m.bin); if(m.docNo) x.docs.add(m.docNo);
       if(String(m.ts) > x.ts) x.ts = String(m.ts);
@@ -11402,7 +11418,7 @@ document.getElementById("usrImport").addEventListener("change", (e) => {
     return [...g.values()].sort((a,b) => (b.at || b.ts).localeCompare(a.at || a.ts));
   }
 
-  const aksi = x => x.net > 0 ? "Tambah " + x.net : x.net < 0 ? "Kurangi " + (-x.net) : x.wait ? "Tunggu transfer" : "Tidak perlu";
+  const aksi = x => x.net > 0 ? "Tambah " + x.net : x.net < 0 ? "Kurangi " + (-x.net) : x.wait ? "Tunggu transfer" : x.OUT ? "Tidak perlu (sudah out)" : "Tidak perlu";
   function allowed(){ const n = $("navMkt"), g = $("loginGate"); return n && n.style.display !== "none" && g && g.style.display === "none"; }
 
   function badge(n){
@@ -11433,7 +11449,7 @@ document.getElementById("usrImport").addEventListener("change", (e) => {
     try{
       const d = await load(); if(!d) return;
       const todo = d.moves.filter(m => !d.marks.has("mkt|" + m.id));
-      pending = group(todo).filter(x => x.net !== 0); badge(pending.length);
+      pending = group(todo, null, d.outs).filter(x => x.net !== 0); badge(pending.length);
       // Alert muncul lagi setiap halaman di-refresh selama masih ada yang belum ditandai.
       // Selama halaman terbuka, muncul lagi hanya kalau ada barang baru.
       if(!pending.length){ const p = $("mktPop"); if(p) p.remove(); }
@@ -11456,13 +11472,13 @@ document.getElementById("usrImport").addEventListener("change", (e) => {
     });
     const day = t => new Date(t).toLocaleDateString("en-CA"), from = $("mktFrom").value, to = $("mktTo").value;
     $("mktDates").style.display = done ? "inline-flex" : "none"; $("mktWhen").style.display = done ? "" : "none";
-    shown = group(list, done ? d.marks : null).filter(x => !done || ((!from || day(x.at) >= from) && (!to || day(x.at) <= to))).filter(x => !type || x[type] !== 0).filter(x => !q || (x.sku + " " + x.nama + " " + [...x.docs].join(" ")).toUpperCase().includes(q));
+    shown = group(list, done ? d.marks : null, d.outs).filter(x => !done || ((!from || day(x.at) >= from) && (!to || day(x.at) <= to))).filter(x => !type || x[type] !== 0).filter(x => !q || (x.sku + " " + x.nama + " " + [...x.docs].join(" ")).toUpperCase().includes(q));
     shown.forEach(x => x.stok = stok.get(x.sku) || 0);
     $("mktAll").style.display = done ? "none" : "";
-    $("mktBody").innerHTML = shown.length ? shown.map((x,i) => `<tr><td><b>${esc(x.sku)}</b></td><td>${esc(x.nama)}</td><td>${x.INBOUND}</td><td>${x.RETUR}</td><td>${x.REJECT}</td><td>${x.TRF}</td><td><b style="color:${x.net < 0 ? "#c62828" : x.net > 0 ? "#1a7f37" : "inherit"}">${aksi(x)}</b></td><td>${x.stok}${done && x.stokAt !== undefined ? `<br><small>saat ditandai: ${x.stokAt}</small>` : ""}</td>
+    $("mktBody").innerHTML = shown.length ? shown.map((x,i) => `<tr><td><b>${esc(x.sku)}</b></td><td>${esc(x.nama)}</td><td>${x.INBOUND}</td><td>${x.RETUR}</td><td>${x.REJECT}</td><td>${x.TRF}</td><td>${x.OUT}</td><td><b style="color:${x.net < 0 ? "#c62828" : x.net > 0 ? "#1a7f37" : "inherit"}">${aksi(x)}</b></td><td>${x.stok}${done && x.stokAt !== undefined ? `<br><small>saat ditandai: ${x.stokAt}</small>` : ""}</td>
       <td>${esc([...x.bins].join(", "))}<br><small>${esc([...x.docs].join(", "))}</small></td><td>${new Date(x.ts).toLocaleString("id-ID")}</td>${done ? `<td>${new Date(x.at).toLocaleString("id-ID")}<br><small>oleh ${esc(x.by || "-")}</small></td>` : ""}
       <td><button class="btn btn-sm ${done ? "btn-ghost" : "btn-accent"}" data-i="${i}">${done ? "Batalkan tanda" : "Sudah diupdate"}</button></td></tr>`).join("")
-      : `<tr><td colspan="${done ? 12 : 11}" class="hint" style="text-align:center;">${done ? "Belum ada yang ditandai." : "Tidak ada barang yang menunggu update."}</td></tr>`;
+      : `<tr><td colspan="${done ? 13 : 12}" class="hint" style="text-align:center;">${done ? "Belum ada yang ditandai." : "Tidak ada barang yang menunggu update."}</td></tr>`;
   }
 
   async function mark(items){
@@ -11478,7 +11494,7 @@ document.getElementById("usrImport").addEventListener("change", (e) => {
   $("mktExport").onclick = () => {
     if(!shown.length){ toast("Tidak ada data untuk diunduh.", "warning"); return; }
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(shown.map(x => ({ SKU: x.sku, "Nama Barang": x.nama, Inbound: x.INBOUND, "Inbound Retur": x.RETUR, "Inbound Reject": x.REJECT, "Transfer ke RTS": x.TRF, "Ubah di Marketplace": aksi(x), "Stok RTS saat ini": x.stok, ...(x.at ? { "Stok saat ditandai": x.stokAt ?? "", "Diupdate pada": new Date(x.at).toLocaleString("id-ID"), "Diupdate oleh": x.by } : {}), Bin: [...x.bins].join(", "), Dokumen: [...x.docs].join(", ") }))), "Update Marketplace");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(shown.map(x => ({ SKU: x.sku, "Nama Barang": x.nama, Inbound: x.INBOUND, "Inbound Retur": x.RETUR, "Inbound Reject": x.REJECT, "Transfer ke RTS": x.TRF, "Sudah Out": x.OUT, "Ubah di Marketplace": aksi(x), "Stok RTS saat ini": x.stok, ...(x.at ? { "Stok saat ditandai": x.stokAt ?? "", "Diupdate pada": new Date(x.at).toLocaleString("id-ID"), "Diupdate oleh": x.by } : {}), Bin: [...x.bins].join(", "), Dokumen: [...x.docs].join(", ") }))), "Update Marketplace");
     XLSX.writeFile(wb, "Update_Marketplace_" + new Date().toISOString().slice(0,10) + ".xlsx");
   };
   $("navMkt").onclick = () => switchTab("mkt");
