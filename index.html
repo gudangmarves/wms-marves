@@ -683,6 +683,7 @@ section[id^="tab-"]:not(.hidden){animation:tabIn .22s var(--ease)}
           <button class="nav-item" id="navMovement">📜 Tracking Movement</button>
           <button class="nav-item" id="navHistoryCCTF">📜 History CC & Transfer</button>
           <button class="nav-item" id="navPoInbound">📦 Rekap Inbound</button>
+          <button class="nav-item" id="navMkt">📤 Update Marketplace</button>
           <button class="nav-item" id="navDiscrepancy">⚖️ Discrepancy</button>
           <button class="nav-item" id="navMovementAnalysis">📈 Fast/Slow/Dead Stock</button>
           <button class="nav-item" id="navPendingan">⏳ Pendingan</button>
@@ -1266,6 +1267,27 @@ section[id^="tab-"]:not(.hidden){animation:tabIn .22s var(--ease)}
             </div>
           </div>
         </div>
+        </div>
+      </section>
+
+      <!-- ============================ TAB: UPDATE MARKETPLACE ============================ -->
+      <section id="tab-mkt" class="hidden">
+        <div class="card">
+          <h3 class="card-header">🛒 Barang Masuk: Update Stok Marketplace</h3>
+          <div class="hint" style="margin-bottom:10px;">Daftar barang dari Inbound dan Retur. Setelah stok di marketplace diubah, klik <b>Sudah diupdate</b>. <b>Stok RTS</b> adalah stok siap jual saat ini; barang di Gudang Besar belum termasuk.</div>
+          <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+            <select id="mktStatus" class="input-sm" style="margin:0; width:auto;"><option value="todo">Belum diupdate</option><option value="done">Sudah diupdate</option></select>
+            <select id="mktType" class="input-sm" style="margin:0; width:auto;"><option value="">Inbound + Retur</option><option value="INBOUND">Inbound saja</option><option value="RETUR">Retur saja</option></select>
+            <input id="mktSearch" class="input-sm" type="text" placeholder="Cari SKU / nama / No. dokumen" autocomplete="off" style="margin:0; flex:1 1 200px;">
+            <button class="btn btn-ghost btn-sm" id="mktExport">Download Excel</button>
+            <button class="btn btn-accent btn-sm" id="mktAll">Tandai semua yang tampil</button>
+          </div>
+          <div style="overflow:auto; max-height:65vh;">
+            <table style="width:100%;">
+              <thead><tr><th>SKU</th><th>Nama Barang</th><th>Inbound</th><th>Retur</th><th>Stok RTS</th><th>Bin / Dokumen</th><th>Masuk Terakhir</th><th>Aksi</th></tr></thead>
+              <tbody id="mktBody"></tbody>
+            </table>
+          </div>
         </div>
       </section>
 
@@ -2199,7 +2221,7 @@ function saveUsers_(a){
 const USR_PREFIX_ = "usr|";
 const PDG_PREFIX_ = "pdg|"; // data Pendingan (disinkron lewat tabel masterbin, bukan daftar Bin)
 const POA_PREFIX_ = "poa|"; // data PO asli + penggabungan model (Rekap Inbound), disinkron lewat tabel masterbin
-const isSysKey_ = k => String(k).startsWith(USR_PREFIX_) || String(k).startsWith(PDG_PREFIX_) || String(k).startsWith(POA_PREFIX_);
+const isSysKey_ = k => String(k).startsWith(USR_PREFIX_) || String(k).startsWith(PDG_PREFIX_) || String(k).startsWith(POA_PREFIX_) || String(k).startsWith("mkt|");
 const USR_MIG_KEY_ = "wms_users_cloud_migrated_v1";
 const USR_ROLES_ = { admin:1, operator:1, outbound:1, indra:1, rika:1, dashboard:1, search:1 };
 function usrKey_(name){ return USR_PREFIX_ + String(name).trim().toLowerCase(); }
@@ -3443,6 +3465,7 @@ const tabNames = [
   { id: "bincl", nav: "navBinCL", tab: "tab-bincl" },
   { id: "movement", nav: "navMovement", tab: "tab-movement" },
   { id: "poinbound", nav: "navPoInbound", tab: "tab-poinbound" },
+  { id: "mkt", nav: "navMkt", tab: "tab-mkt" },
   { id: "historycctf", nav: "navHistoryCCTF", tab: "tab-historycctf" },
   { id: "discrepancy", nav: "navDiscrepancy", tab: "tab-discrepancy" },
   { id: "movementanalysis", nav: "navMovementAnalysis", tab: "tab-movementanalysis" },
@@ -3500,6 +3523,7 @@ function switchTab(activeId) {
   if(activeId === "rfidmap") loadRfidMapTab();
   if(activeId === "users") loadUsersTab();
   if(activeId === "poinbound") loadPoInbound();
+  if(activeId === "mkt" && window.mktRefresh_) window.mktRefresh_();
   if(activeId === "movement") {
     document.getElementById("moveSearchSku").value = "";
     document.getElementById("moveStartDate").value = "";
@@ -10636,10 +10660,10 @@ document.getElementById("usrImport").addEventListener("change", (e) => {
 (function initRoleLogin(){
   const ROLE_TABS = {
     admin: null,
-    operator: ["scan","outbound","cyclecount","opname","transferbin","transfergudang","search","movement","poinbound","historycctf","discrepancy","pendingan","pinjam","qrcode"],
+    operator: ["mkt","scan","outbound","cyclecount","opname","transferbin","transfergudang","search","movement","poinbound","historycctf","discrepancy","pendingan","pinjam","qrcode"],
     outbound: ["outbound","search","movement","pinjam"], // Tim Outbound: Pencarian Barang, Tracking Movement, Peminjaman/Bazar, Outbound (Keluar)
-    indra: ["scan","outbound","opname","transferbin","transfergudang","search","movement","historycctf","poinbound","pendingan","master","rfidmap"], // INDRA: Inbound/Retur, Outbound, Stock Opname Harian, Transfer Bin, Transfer Gudang, Pencarian, Tracking Movement, History CC & Transfer, Rekap Inbound, Pendingan, Master Produk, Mapping RFID
-    rika: ["scan","poinbound","bincl","master","rfidmap","search","movement","pinjam","outbound"], // RIKA: Inbound/Retur, Rekap Inbound, Data Bin Reject, Master Produk, Mapping RFID, Pencarian, Tracking Movement, Peminjaman/Bazar, Outbound
+    indra: ["mkt","scan","outbound","opname","transferbin","transfergudang","search","movement","historycctf","poinbound","pendingan","master","rfidmap"], // INDRA: Inbound/Retur, Outbound, Stock Opname Harian, Transfer Bin, Transfer Gudang, Pencarian, Tracking Movement, History CC & Transfer, Rekap Inbound, Pendingan, Master Produk, Mapping RFID
+    rika: ["mkt","scan","poinbound","bincl","master","rfidmap","search","movement","pinjam","outbound"], // RIKA: Inbound/Retur, Rekap Inbound, Data Bin Reject, Master Produk, Mapping RFID, Pencarian, Tracking Movement, Peminjaman/Bazar, Outbound
     dashboard: ["dashboardreport"],
     search: ["search"]
   };
@@ -11265,7 +11289,7 @@ document.getElementById("usrImport").addEventListener("change", (e) => {
   };
   var E={"📷":"camera","📤":"upload","🔄":"refresh","📋":"clip","🔀":"shuffle","🔎":"search","📊":"chart","📜":"history",
     "⚖":"scale","📈":"trend","🖥":"monitor","🔒":"lock","🌍":"globe","📦":"package","🏷":"tag","🔳":"qr","👥":"users","⏳":"hourglass","🎪":"tent"};
-  var NAV_ICON={navHistoryCCTF:"doc",navTransferGudang:"warehouse",navPoInbound:"inbox",navRfidMap:"rfid",navBinCL:"reject"}; // menu yang emoji-nya dipakai bersama: ikon dibedakan per menu
+  var NAV_ICON={navMkt:"upload",navHistoryCCTF:"doc",navTransferGudang:"warehouse",navPoInbound:"inbox",navRfidMap:"rfid",navBinCL:"reject"}; // menu yang emoji-nya dipakai bersama: ikon dibedakan per menu
   var IDS={btnToggleSidebar:"panel",btnCancelSync:"stop",btnCloudSettings:"settings",btnLogout:"logout"};
   function svg(n){return '<span class="ico" data-i="'+n+'" aria-hidden="true"><svg viewBox="0 0 24 24">'+P[n]+'</svg></span>';}
 
@@ -11314,6 +11338,127 @@ document.getElementById("usrImport").addEventListener("change", (e) => {
     document.addEventListener("pointerleave",reset,true);
     function reset(){if(cur){cur.style.setProperty("--rx","0deg");cur.style.setProperty("--ry","0deg");cur=null;}}
   }
+})();
+</script>
+<script>
+/* ===== Update Marketplace: alert barang masuk (Inbound + Retur) =====
+   Tanda "sudah diupdate" disinkron lewat tabel masterbin (awalan "mkt|"). */
+(function(){
+  const $ = id => document.getElementById(id);
+  const esc = v => String(v == null ? "" : v).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+  let pending = [], shown = [], busy = false;
+
+  async function sysRows(){
+    const keys = (await idbGetAllKeys_("masterbin")).map(String).filter(k => k.startsWith("mkt|"));
+    const m = new Map();
+    for(const k of keys){ const r = await poIdbGet_("masterbin", k); if(r) m.set(k, r); }
+    return m;
+  }
+  async function put(recs){ await idbRawPutMany_("masterbin", recs); await idbEnqueueSync("masterbin", "put", recs.map(r => r.id), recs); }
+
+  async function load(){
+    const marks = await sysRows();
+    let start = marks.get("mkt|since");
+    if(!start){
+      if(CLOUD_CFG.url && !syncState.lastPull) return null; // tunggu data cloud dulu
+      const d = new Date(); d.setHours(0,0,0,0);
+      start = { id: "mkt|since", ts: d.toISOString() }; await put([start]);
+    }
+    const moves = (await idbGetAllMovements()).filter(m => m && (m.type === "INBOUND" || m.type === "RETUR") && String(m.ts) >= start.ts);
+    return { moves, marks };
+  }
+
+  function group(list){
+    const g = new Map();
+    list.forEach(m => {
+      const k = String(m.sku).trim().toUpperCase();
+      let x = g.get(k);
+      if(!x) g.set(k, x = { sku: k, nama: m.nama, INBOUND: 0, RETUR: 0, bins: new Set(), docs: new Set(), ts: "", ids: [] });
+      x[m.type]++; x.ids.push(m.id); if(m.bin) x.bins.add(m.bin); if(m.docNo) x.docs.add(m.docNo);
+      if(String(m.ts) > x.ts) x.ts = String(m.ts);
+    });
+    return [...g.values()].sort((a,b) => b.ts.localeCompare(a.ts));
+  }
+
+  function allowed(){ const n = $("navMkt"), g = $("loginGate"); return n && n.style.display !== "none" && g && g.style.display === "none"; }
+
+  function badge(n){
+    const nav = $("navMkt"); let b = nav.querySelector(".nav-badge");
+    if(!n){ if(b) b.remove(); return; }
+    if(!b){ b = document.createElement("span"); b.className = "nav-badge"; nav.appendChild(b); }
+    if(b.textContent !== String(n)) b.textContent = n;
+    b.title = n + " SKU belum diupdate di marketplace";
+  }
+
+  function popup(items){
+    if($("mktPop")) $("mktPop").remove();
+    const el = document.createElement("div"); el.id = "mktPop"; el.setAttribute("role", "alert");
+    el.style.cssText = "position:fixed; right:20px; top:70px; z-index:99999; width:340px; max-width:calc(100vw - 40px); background:#fff; color:#1f2d3d; border:2px solid #e8701a; border-radius:12px; box-shadow:0 10px 30px rgba(0,0,0,.25); padding:14px 16px; font-size:13px;";
+    const qty = items.reduce((t,i) => t + i.ids.length, 0);
+    el.innerHTML = `<b style="font-size:14px;">📦 Barang masuk: update stok marketplace</b>
+      <div style="margin:6px 0;">${items.length} SKU, ${qty} unit belum diupdate.</div>
+      <div style="max-height:180px; overflow:auto;">${items.slice(0,20).map(i => `<div style="padding:5px 0; border-top:1px solid #e5e9ef;"><b>${esc(i.sku)}</b> ${esc(i.nama)}<br>Inbound ${i.INBOUND} · Retur ${i.RETUR}</div>`).join("")}</div>
+      <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:8px;"><button class="btn btn-ghost btn-sm" data-a="x">Nanti</button><button class="btn btn-accent btn-sm" data-a="go">Lihat daftar</button></div>`;
+    el.onclick = e => { const a = e.target.dataset.a; if(!a) return; el.remove(); if(a === "go") switchTab("mkt"); };
+    document.body.appendChild(el);
+    try{ scanBeep("ok"); }catch(e){}
+  }
+
+  async function refresh(){
+    if(busy || !idb || !allowed()) return;
+    busy = true;
+    try{
+      const d = await load(); if(!d) return;
+      const todo = d.moves.filter(m => !d.marks.has("mkt|" + m.id));
+      pending = group(todo); badge(pending.length);
+      let seen = []; try{ seen = JSON.parse(localStorage.getItem("mkt_alerted") || "[]"); }catch(e){}
+      const old = new Set(seen);
+      if(todo.some(m => !old.has(m.id))){
+        if(currentActiveTab !== "mkt") popup(pending);
+        try{ localStorage.setItem("mkt_alerted", JSON.stringify(todo.map(m => m.id))); }catch(e){}
+      }
+      if(currentActiveTab === "mkt") await render(d, todo);
+    }catch(e){ console.warn("Update Marketplace:", e); }
+    finally{ busy = false; }
+  }
+
+  async function render(d, todo){
+    const done = $("mktStatus").value === "done", type = $("mktType").value, q = $("mktSearch").value.trim().toUpperCase();
+    const list = (done ? d.moves.filter(m => d.marks.has("mkt|" + m.id)) : todo).filter(m => !type || m.type === type);
+    const stok = new Map();
+    (await idbGetAllScans()).forEach(r => {
+      if(!r || !r.sku || r.type === "OUT" || isRejectRow_(r) || isBesar_(r)) return;
+      const k = String(r.sku).trim().toUpperCase(); stok.set(k, (stok.get(k) || 0) + 1);
+    });
+    shown = group(list).filter(x => !q || (x.sku + " " + x.nama + " " + [...x.docs].join(" ")).toUpperCase().includes(q));
+    shown.forEach(x => x.stok = stok.get(x.sku) || 0);
+    $("mktAll").style.display = done ? "none" : "";
+    $("mktBody").innerHTML = shown.length ? shown.map((x,i) => `<tr><td><b>${esc(x.sku)}</b></td><td>${esc(x.nama)}</td><td>${x.INBOUND}</td><td>${x.RETUR}</td><td><b>${x.stok}</b></td>
+      <td>${esc([...x.bins].join(", "))}<br><small>${esc([...x.docs].join(", "))}</small></td><td>${new Date(x.ts).toLocaleString("id-ID")}</td>
+      <td><button class="btn btn-sm ${done ? "btn-ghost" : "btn-accent"}" data-i="${i}">${done ? "Batalkan tanda" : "Sudah diupdate"}</button></td></tr>`).join("")
+      : `<tr><td colspan="8" class="hint" style="text-align:center;">${done ? "Belum ada yang ditandai." : "Tidak ada barang yang menunggu update."}</td></tr>`;
+  }
+
+  async function mark(items){
+    const ids = items.flatMap(x => x.ids).map(id => "mkt|" + id);
+    if($("mktStatus").value === "done"){ await idbRawDeleteMany_("masterbin", ids); await idbEnqueueSync("masterbin", "del", ids); }
+    else await put(ids.map(id => ({ id, ts: new Date().toISOString(), by: curBy_() })));
+    await refresh();
+  }
+
+  $("mktBody").onclick = e => { const i = e.target.dataset.i; if(i !== undefined){ e.target.disabled = true; mark([shown[i]]); } };
+  $("mktAll").onclick = () => { if(shown.length && confirm(`Tandai ${shown.length} SKU sudah diupdate di marketplace?`)) mark(shown); };
+  $("mktStatus").onchange = $("mktType").onchange = $("mktSearch").oninput = () => refresh();
+  $("mktExport").onclick = () => {
+    if(!shown.length){ toast("Tidak ada data untuk diunduh.", "warning"); return; }
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(shown.map(x => ({ SKU: x.sku, "Nama Barang": x.nama, Inbound: x.INBOUND, Retur: x.RETUR, "Stok RTS": x.stok, Bin: [...x.bins].join(", "), Dokumen: [...x.docs].join(", ") }))), "Update Marketplace");
+    XLSX.writeFile(wb, "Update_Marketplace_" + new Date().toISOString().slice(0,10) + ".xlsx");
+  };
+  $("navMkt").onclick = () => switchTab("mkt");
+  window.mktRefresh_ = () => { const p = $("mktPop"); if(p) p.remove(); setTimeout(refresh, 0); };
+  setTimeout(refresh, 4000);
+  setInterval(refresh, 20000);
 })();
 </script>
 </body>
