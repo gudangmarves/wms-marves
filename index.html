@@ -11350,6 +11350,7 @@ document.getElementById("usrImport").addEventListener("change", (e) => {
   const $ = id => document.getElementById(id);
   const esc = v => String(v == null ? "" : v).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
   let pending = [], shown = [], busy = false;
+  const alerted = new Set(); // hanya di memori: kosong lagi setelah refresh
 
   async function sysRows(){
     const keys = (await idbGetAllKeys_("masterbin")).map(String).filter(k => k.startsWith("mkt|"));
@@ -11431,11 +11432,12 @@ document.getElementById("usrImport").addEventListener("change", (e) => {
       const d = await load(); if(!d) return;
       const todo = d.moves.filter(m => !d.marks.has("mkt|" + m.id));
       pending = group(todo).filter(x => x.net !== 0); badge(pending.length);
-      let seen = []; try{ seen = JSON.parse(localStorage.getItem("mkt_alerted") || "[]"); }catch(e){}
-      const old = new Set(seen);
-      if(pending.some(x => x.ids.some(id => !old.has(id)))){
-        if(currentActiveTab !== "mkt") popup(pending);
-        try{ localStorage.setItem("mkt_alerted", JSON.stringify(todo.map(m => m.id))); }catch(e){}
+      // Alert muncul lagi setiap halaman di-refresh selama masih ada yang belum ditandai.
+      // Selama halaman terbuka, muncul lagi hanya kalau ada barang baru.
+      if(!pending.length){ const p = $("mktPop"); if(p) p.remove(); }
+      else if(currentActiveTab !== "mkt" && pending.some(x => x.ids.some(id => !alerted.has(id)))){
+        popup(pending);
+        pending.forEach(x => x.ids.forEach(id => alerted.add(id)));
       }
       if(currentActiveTab === "mkt") await render(d, todo);
     }catch(e){ console.warn("Update Marketplace:", e); }
