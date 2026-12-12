@@ -527,6 +527,7 @@ section[id^="tab-"]:not(.hidden){animation:tabIn .22s var(--ease)}
 [data-i=shuffle]{--ic:#db2777}[data-i=search]{--ic:#0891b2}[data-i=chart]{--ic:#2563eb}[data-i=history]{--ic:#9333ea}
 [data-i=scale]{--ic:#ca8a04}[data-i=trend]{--ic:#059669}[data-i=monitor]{--ic:#4f46e5}[data-i=lock]{--ic:#d97706}
 [data-i=tent]{--ic:#f59e0b}[data-i=hourglass]{--ic:#c026d3}[data-i=warehouse]{--ic:#0d9488}[data-i=inbox]{--ic:#65a30d}[data-i=globe]{--ic:#0d9488}[data-i=package]{--ic:#c2410c}[data-i=tag]{--ic:#e11d48}[data-i=qr]{--ic:#475569}[data-i=users]{--ic:#f97316}[data-i=doc]{--ic:#0369a1}
+[data-i=cart]{--ic:#db2777}[data-i=rfid]{--ic:#1d4ed8}[data-i=reject]{--ic:#dc2626}
 .ico{color:var(--ic,var(--accent))}
 /* isi duotone lembut pada bentuk tertutup */
 .ico svg rect,.ico svg circle,[data-i=camera] path,[data-i=package] path,[data-i=tag] path{fill:currentColor;fill-opacity:.16}
@@ -11287,12 +11288,13 @@ document.getElementById("usrImport").addEventListener("change", (e) => {
     doc:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>',
     tent:'<path d="M3.5 21 14 3"/><path d="M20.5 21 10 3"/><path d="M15.5 21 12 15l-3.5 6"/><path d="M2 21h20"/>',
     logout:'<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
+    cart:'<circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.7 12.4a1.6 1.6 0 0 0 1.6 1.2h8.9a1.6 1.6 0 0 0 1.6-1.2L21.5 7H6"/>',
     rfid:'<rect x="3" y="9" width="6" height="6" rx="1"/><path d="M12.5 9a4 4 0 0 1 0 6"/><path d="M16 6a8.5 8.5 0 0 1 0 12"/><path d="M19.5 3.5a13 13 0 0 1 0 17"/>',
     reject:'<path d="M21 10V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l2-1.14"/><path d="m7.5 4.27 9 5.15"/><path d="M3.29 7 12 12l8.71-5"/><path d="M12 22V12"/><path d="m17 13 5 5m-5 0 5-5"/>'
   };
   var E={"📷":"camera","📤":"upload","🔄":"refresh","📋":"clip","🔀":"shuffle","🔎":"search","📊":"chart","📜":"history",
     "⚖":"scale","📈":"trend","🖥":"monitor","🔒":"lock","🌍":"globe","📦":"package","🏷":"tag","🔳":"qr","👥":"users","⏳":"hourglass","🎪":"tent"};
-  var NAV_ICON={navMkt:"upload",navHistoryCCTF:"doc",navTransferGudang:"warehouse",navPoInbound:"inbox",navRfidMap:"rfid",navBinCL:"reject"}; // menu yang emoji-nya dipakai bersama: ikon dibedakan per menu
+  var NAV_ICON={navMkt:"cart",navHistoryCCTF:"doc",navTransferGudang:"warehouse",navPoInbound:"inbox",navRfidMap:"rfid",navBinCL:"reject"}; // menu yang emoji-nya dipakai bersama: ikon dibedakan per menu
   var IDS={btnToggleSidebar:"panel",btnCancelSync:"stop",btnCloudSettings:"settings",btnLogout:"logout"};
   function svg(n){return '<span class="ico" data-i="'+n+'" aria-hidden="true"><svg viewBox="0 0 24 24">'+P[n]+'</svg></span>';}
 
