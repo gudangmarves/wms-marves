@@ -4198,6 +4198,7 @@ document.getElementById("btnExecInbound").onclick = async () => {
           await idbAddScan(entry);
           mutasiCountOne_(item);
           await recordMovement(entry.id, isRj ? "REJECT" : item.type, item.sku, item.nama || "-", item.bin, item.remark, item.docNo, item.uid);
+          if (loanRec && /^RJ/i.test(loanRec.bin || "") && !/^RJ/i.test(item.bin || "")) await recordMovement(loanRec.ref_id, "REJECT_RESTORE", item.sku, item.nama || "-", loanRec.bin + " -> " + item.bin, "Reject kembali bagus (lewat Inbound)", "", item.uid);
           if (loanRec) await recordMovement(loanRec.ref_id, "KEMBALI_PINJAM", item.sku, item.nama || "-", item.bin, "Kembali dari " + loanRec.type + " (lewat Inbound)", "", item.uid);
       }
       invalidateUidIndex();
@@ -4316,13 +4317,13 @@ async function executeDeductionCore(sku, bin, typeStr, remark, isSession = false
         // RFID: cari unit persis dengan UID itu lewat indeks UID + baca ulang barisnya (tanpa memuat 44 ribu baris tiap scan)
         target = await findStockRowByUidFast_(uid);
         if (target && isOutLike && isBesar_(target)) { blockedBesar = target; target = null; }
-        if (target && isOutLike && isRejectRow_(target)) { blockedReject = target; target = null; }
+        if (target && isOutLike && typeStr !== 'PINJAM' && typeStr !== 'BAZAR' && isRejectRow_(target)) { blockedReject = target; target = null; }
     } else {
         const allScans = (await idbGetAllScans()).filter(r => r !== null && r !== undefined);
         const inBin = allScans.filter(r => r.sku && r.sku.trim().toUpperCase() === skuNorm && (r.bin || '-') === bin && r.type !== 'OUT');
         if (typeStr === 'OUTBOUND' || typeStr === 'PINJAM' || typeStr === 'BAZAR') {
             // Aturan RFID: SKU saja hanya boleh di-OUT bila unit di lokasi itu memang TIDAK tersimpan RFID.
-            const elig = inBin.filter(r => !isBesar_(r) && !isRejectRow_(r));
+            const elig = inBin.filter(r => !isBesar_(r) && (typeStr === 'PINJAM' || typeStr === 'BAZAR' || !isRejectRow_(r)));
             target = elig.find(r => !r.uid) || null;
             if (!target && elig.length) blockedRfid = elig[0];
         } else {
@@ -4355,6 +4356,10 @@ async function executeDeductionCore(sku, bin, typeStr, remark, isSession = false
         toast(`RFID ${uid} tercatat di Bin ${target.bin || '-'} (bukan ${bin}); diproses dari Bin ${target.bin || '-'}`, "warning");
     }
 
+    if ((typeStr === 'PINJAM' || typeStr === 'BAZAR') && isRejectRow_(target)) {
+        const c = v => String(v || '-').replace(/[\[\];|]/g, ' ').trim();
+        remark += ` [REJECT dari: ${c(target.rejectFrom)} ; alasan: ${c(target.rejectReason)}]`;
+    }
     await idbDeleteScan(target.id);
     await recordMovement(target.id, typeStr, target.sku, target.nama, target.bin, remark, "", target.uid);
 
@@ -6018,6 +6023,46 @@ async function restoreRejectToBin_(row, to){
   await putScanRow_(row);
   await recordMovement(row.id, "REJECT_RESTORE", row.sku, row.nama || "", fromBin + " -> " + to, "Kembalikan dari Reject");
 }
+/* Pinjamkan unit reject (mis. ke Produksi untuk dipermak) */
+function rjOpenLoan_(g){
+  const ov = document.createElement("div");
+  ov.className = "modal-overlay";
+  const units = (g.units || []).map((u, i) => '<label style="display:block;"><input type="checkbox" data-u="' + i + '" checked> ' + escUid_(u.uid || "(tanpa RFID)") + '</label>').join("");
+  const field = (label, id, type, val) => '<label style="display:block; margin-bottom:8px;">' + label + '<input type="' + type + '" id="' + id + '" class="input-sm" value="' + val + '" autocomplete="off" style="width:100%; box-sizing:border-box;"></label>';
+  ov.innerHTML = '<div class="modal-content" style="max-width:440px;"><div class="modal-header"><h3>Keluarkan Barang Reject</h3><button type="button" class="btn-close" data-x>&times;</button></div><div class="modal-body">' +
+    '<div class="hint" style="margin-bottom:8px;">' + escUid_(g.sku) + ' · ' + escUid_(g.bin) + ' · ' + escUid_(g.reason) + '</div>' +
+    '<label style="display:block; margin-bottom:8px;">Jenis<select id="rjLnType" class="input-sm" style="width:100%;"><option value="PINJAM">🤝 Peminjaman</option><option value="BAZAR">🎪 Bazar / Event</option></select></label>' +
+    field("Nama peminjam / bazar *", "rjLnWho", "text", "Produksi") + field("Estimasi kembali", "rjLnEst", "date", "") + field("Catatan", "rjLnNote", "text", "Permak") +
+    '<div style="max-height:140px; overflow:auto; margin-bottom:10px;">' + units + '</div>' +
+    '<div style="display:flex; gap:8px; justify-content:flex-end;"><button type="button" class="btn btn-ghost btn-sm" data-x>Batal</button><button type="button" class="btn btn-accent btn-sm" id="rjLnOk">Simpan</button></div></div></div>';
+  document.body.appendChild(ov);
+  requestAnimationFrame(() => ov.classList.add("show"));
+  const close = () => ov.remove();
+  ov.querySelectorAll("[data-x]").forEach(el => el.onclick = close);
+  ov.querySelector("#rjLnType").onchange = e => {
+    const bz = e.target.value === "BAZAR";
+    ov.querySelector("#rjLnWho").value = bz ? "" : "Produksi";
+    ov.querySelector("#rjLnNote").value = bz ? "" : "Permak";
+  };
+  const ok = ov.querySelector("#rjLnOk");
+  ok.onclick = async () => {
+    const val = id => ov.querySelector(id).value.trim().replace(/\|/g, "/");
+    const who = val("#rjLnWho");
+    const picked = [...ov.querySelectorAll("[data-u]:checked")].map(c => g.units[Number(c.dataset.u)]);
+    if(!who){ toast("Isi nama peminjam / bazar dulu.", "bad"); return; }
+    if(!picked.length){ toast("Pilih minimal 1 unit.", "bad"); return; }
+    ok.disabled = true;
+    const tipe = val("#rjLnType");
+    const remark = "[" + tipe + "] " + who + " | Est: " + val("#rjLnEst") + " | " + (val("#rjLnNote") || "-");
+    let n = 0;
+    try {
+      for(const u of picked){ if(await executeDeduction(g.sku, g.bin, tipe, remark, false, u.uid || null)) n++; }
+    } catch(err){ console.error(err); }
+    close();
+    toast(n + " dari " + picked.length + (tipe === "BAZAR" ? " unit dibawa ke " : " unit dipinjamkan ke ") + who + ".", n === picked.length ? "good" : "bad");
+    await loadBinReject();
+  };
+}
 function filteredReject_(){
   const q = (document.getElementById("rjSearch").value || "").toLowerCase().trim();
   return !q ? rejectViewList : rejectViewList.filter(g =>
@@ -6041,7 +6086,7 @@ function renderRejectTable_(){
     '<tr><td style="color:var(--danger); font-weight:bold;">' + escUid_(g.bin) + '</td><td>' + escUid_(g.from) + '</td><td class="sku">' + escUid_(g.sku) +
     '</td><td>' + escUid_(g.nama) + '</td><td>' + uidCell_(g) + '</td><td style="text-align:center; font-weight:bold;">' + g.qty + '</td><td>' + escUid_(g.reason) +
     '</td><td>' + (g.last ? new Date(g.last).toLocaleString("id-ID") : '-') + '</td><td>' + (g.by ? escUid_(g.by) : '<span class="hint">-</span>') +
-    '</td><td style="text-align:center;">' + (isAdminNow_() ? '<button class="btn btn-ghost btn-sm" data-rj-restore="' + i + '" title="Proses ulang SEMUA unit di baris ini (khusus Admin)">' + (g.qty > 1 ? '↩ Semua' : '↩ Kembalikan') + '</button>' : '<span class="hint">-</span>') + '</td></tr>').join("") +
+    '</td><td style="text-align:center;"><button class="btn btn-accent btn-sm" data-rj-loan="' + i + '" title="Pinjam / bawa ke bazar">🤝 Pinjam / Bazar</button> ' + (isAdminNow_() ? '<button class="btn btn-ghost btn-sm" data-rj-restore="' + i + '" title="Proses ulang SEMUA unit di baris ini (khusus Admin)">' + (g.qty > 1 ? '↩ Semua' : '↩ Kembalikan') + '</button>' : '') + '</td></tr>').join("") +
     (list.length > LIMIT ? '<tr><td colspan="10" class="hint" style="text-align:center;">Menampilkan ' + LIMIT + ' dari ' + list.length + ' baris. Gunakan pencarian atau Export CSV.</td></tr>' : "");
 }
 
@@ -6066,6 +6111,8 @@ document.getElementById("rjBody").addEventListener("click", async (e) => {
     await loadBinReject();
     return;
   }
+  const loan = e.target.closest("[data-rj-loan]");
+  if(loan){ const lg = filteredReject_()[Number(loan.dataset.rjLoan)]; if(lg) rjOpenLoan_(lg); return; }
   const btn = e.target.closest("[data-rj-restore]");
   if(!btn) return;
   if(!isAdminNow_()){ toast("Hanya Admin yang bisa mengembalikan barang dari Reject.", "bad"); return; }
@@ -10446,7 +10493,13 @@ document.getElementById("usrImport").addEventListener("change", (e) => {
   let mode = "out", chip = "all", list = [], hist = [];
   const HEAD_OPEN = $("pjHead").innerHTML;
   const HEAD_HIST = "<tr><th>Keluar</th><th class=\"c\">Jenis</th><th>Peminjam / Bazar</th><th>SKU / Nama Barang</th><th>RFID</th><th class=\"c\">Bin</th><th>Kembali</th><th class=\"c\">Durasi</th><th class=\"c\">Status</th><th>Catatan</th></tr>";
-  const parseRm = rm => { const m = /^\[(PINJAM|BAZAR)\]\s*(.*?)\s*\|\s*Est:\s*([0-9-]*)\s*\|\s*([\s\S]*)$/.exec(rm || ""); return m ? { who: m[2], est: m[3], note: m[4] === "-" ? "" : m[4] } : { who: "", est: "", note: rm || "" }; };
+  const parseRm = rm => {
+    let text = rm || "", rjTag = "", rjFrom = "", rjReason = "";
+    const t = / \[REJECT dari: ([^;\]]*) ; alasan: ([^\]]*)\]$/.exec(text);
+    if (t) { rjTag = t[0]; rjFrom = t[1]; rjReason = t[2]; text = text.slice(0, t.index); }
+    const m = /^\[(PINJAM|BAZAR)\]\s*(.*?)\s*\|\s*Est:\s*([0-9-]*)\s*\|\s*([\s\S]*)$/.exec(text);
+    return Object.assign({ rjTag, rjFrom, rjReason }, m ? { who: m[2], est: m[3], note: m[4] === "-" ? "" : m[4] } : { who: "", est: "", note: text });
+  };
   const fmtD = iso => { try { return new Date(iso).toLocaleString("id-ID", { dateStyle: "short", timeStyle: "short" }); } catch (e) { return iso || "-"; } };
   const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
 
@@ -10505,17 +10558,37 @@ document.getElementById("usrImport").addEventListener("change", (e) => {
   async function refresh() { try { list = await loadOpen(); } catch (e) { list = []; console.warn(e); } try { hist = await loadHistory(); } catch (e) { hist = []; console.warn(e); } render(); }
   window.pinjamRefresh_ = refresh;
 
+  const askPermak_ = r => new Promise(resolve => {
+    const ov = document.createElement("div");
+    ov.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:9999; display:flex; align-items:center; justify-content:center; padding:16px;";
+    ov.innerHTML = `<div style="background:var(--bg-card); color:var(--text-main); border-radius:12px; padding:18px; width:min(420px,100%);">
+      <div style="font-weight:800; margin-bottom:6px;">Barang reject kembali</div>
+      <div class="hint" style="margin-bottom:12px;">${escUid_(r.sku)}${r.uid ? " · " + escUid_(r.uid) : ""}. Bagaimana kondisinya sekarang?</div>
+      <div style="display:flex; flex-direction:column; gap:8px;"><button class="btn btn-accent" data-a="good">✅ Sudah bagus, masuk stok</button><button class="btn btn-ghost" data-a="reject">⛔ Masih reject, kembali ke ${escUid_(r.bin)}</button><button class="btn btn-ghost" data-a="">Batal</button></div></div>`;
+    document.body.appendChild(ov);
+    ov.querySelectorAll("[data-a]").forEach(b => b.onclick = () => { ov.remove(); resolve(b.dataset.a); });
+  });
   async function giveBack(r) {
-    if (r.uid) {
-      const ex = await findStockRowByUidFast_(r.uid);
-      if (ex) { if (!confirm(`RFID ${r.uid} sudah ada lagi di stok (Bin ${ex.bin || "-"}). Tutup catatan pinjam saja tanpa menambah stok?`)) return false; }
-      else await idbAddScan({ id: r.ref_id, sku: r.sku, uid: r.uid || null, nama: r.nama, found: true, bin: r.bin, ts: new Date().toISOString(), type: "IN", remark: "Kembali dari " + (r.type === "BAZAR" ? "bazar" : "peminjaman") + ": " + r.who, sessionActive: false, wh: WH_RTS });
+    const isRj = /^RJ/i.test(r.bin || "");
+    const ex = r.uid ? await findStockRowByUidFast_(r.uid) : null;
+    let bin = r.bin, result = "";
+    if (ex) {
+      if (!confirm(`RFID ${r.uid} sudah ada lagi di stok (Bin ${ex.bin || "-"}). Tutup catatan pinjam saja tanpa menambah stok?`)) return false;
     } else {
-      await idbAddScan({ id: r.ref_id, sku: r.sku, uid: null, nama: r.nama, found: true, bin: r.bin, ts: new Date().toISOString(), type: "IN", remark: "Kembali dari " + (r.type === "BAZAR" ? "bazar" : "peminjaman") + ": " + r.who, sessionActive: false, wh: WH_RTS });
+      if (isRj) {
+        result = await askPermak_(r);
+        if (!result) return false;
+        if (result === "good") { bin = await rjAskTargetBin_(r.rjFrom, r.uid ? "RFID " + r.uid : r.sku); if (!bin) return false; }
+      }
+      const row = { id: r.ref_id, sku: r.sku, uid: r.uid || null, nama: r.nama, found: true, bin: bin, ts: new Date().toISOString(), type: "IN", remark: "Kembali dari " + (r.type === "BAZAR" ? "bazar" : "peminjaman") + ": " + r.who, sessionActive: false, wh: WH_RTS };
+      if (result === "reject") Object.assign(row, { isReject: true, rejectFrom: r.rjFrom || "-", rejectReason: r.rjReason || "Tidak disebutkan", rejectAt: new Date().toISOString(), rejectBy: curBy_() });
+      await idbAddScan(row);
     }
-    await recordMovement(r.ref_id, "KEMBALI_PINJAM", r.sku, r.nama, r.bin, "Kembali dari " + r.type + ": " + r.who, "", r.uid);
+    await recordMovement(r.ref_id, "KEMBALI_PINJAM", r.sku, r.nama, bin, "Kembali dari " + r.type + ": " + r.who, "", r.uid);
+    if (result === "good") await recordMovement(r.ref_id, "REJECT_RESTORE", r.sku, r.nama, r.bin + " -> " + bin, "Reject kembali bagus: " + r.who, "", r.uid);
     invalidateUidIndex();
-    toast(`✓ ${r.sku} kembali ke Bin ${r.bin || "-"}`, "good");
+    toast(`✓ ${r.sku} kembali ke Bin ${bin || "-"}`, "good");
+    r.backBin = bin;
     return true;
   }
   async function onScan(raw) {
@@ -10525,7 +10598,7 @@ document.getElementById("usrImport").addEventListener("change", (e) => {
       const bin = $("pjBin").value.trim().toUpperCase();
       const r = list.find(x => U ? normUid_(x.uid) === U : (String(x.sku).toUpperCase() === String(res.sku).toUpperCase() && !x.uid && (!bin || x.bin === bin)));
       if (!r) { toast(U ? `RFID ${res.uid} tidak tercatat sedang dipinjam / bazar` : `SKU ${res.sku} tidak tercatat sedang dipinjam / bazar`, "bad"); return; }
-      if (await giveBack(r)) { $("pjResult").innerHTML = `<span class="ok">✓ ${escUid_(r.sku)} kembali ke Bin ${escUid_(r.bin || "-")}</span>`; await refresh(); }
+      if (await giveBack(r)) { $("pjResult").innerHTML = `<span class="ok">✓ ${escUid_(r.sku)} kembali ke Bin ${escUid_(r.backBin || "-")}</span>`; await refresh(); }
       return;
     }
     const who = $("pjWho").value.trim().replace(/\|/g, "/");
@@ -10570,8 +10643,8 @@ document.getElementById("usrImport").addEventListener("change", (e) => {
       const who = ov.querySelector("#pjEdWho").value.trim().replace(/\|/g, "/");
       if (!who) { toast("Nama peminjam / bazar wajib diisi", "bad"); return; }
       const tipe = ov.querySelector("#pjEdType").value, est = ov.querySelector("#pjEdEst").value || "", note = ov.querySelector("#pjEdNote").value.trim().replace(/\|/g, "/") || "-";
-      const mv = Object.assign({}, r); delete mv.who; delete mv.est; delete mv.note;
-      mv.type = tipe; mv.remark = `[${tipe}] ${who} | Est: ${est} | ${note}`;
+      const mv = Object.assign({}, r); delete mv.who; delete mv.est; delete mv.note; delete mv.rjTag; delete mv.rjFrom; delete mv.rjReason;
+      mv.type = tipe; mv.remark = `[${tipe}] ${who} | Est: ${est} | ${note}` + (r.rjTag || "");
       await idbAddMovement(mv);
       close(); toast("✓ Data " + (tipe === "BAZAR" ? "bazar" : "peminjaman") + " diperbarui", "good"); await refresh();
     };
