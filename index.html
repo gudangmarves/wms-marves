@@ -8719,8 +8719,8 @@ document.getElementById("fileUploadScan").addEventListener("change", async (e) =
    ============================================================ */
 let moveRenderLimit = 200;
 
-const MOVE_TYPES_ = ['INBOUND', 'OUTBOUND', 'SALES', 'RETUR', 'DELETE', 'REJECT', 'REJECT_RESTORE', 'UNDO_OUTBOUND', 'PINJAM', 'BAZAR', 'KEMBALI_PINJAM'];
-const MOVE_TYPE_LABEL_ = { PINJAM:'PINJAM', BAZAR:'BAZAR', KEMBALI_PINJAM:'KEMBALI PINJAM/BAZAR', INBOUND:'INBOUND', OUTBOUND:'OUTBOUND', SALES:'SALES', RETUR:'RETUR', DELETE:'DELETE', REJECT:'REJECT', REJECT_RESTORE:'BATAL REJECT', UNDO_OUTBOUND:'BATAL OUTBOUND' };
+const MOVE_TYPES_ = ['INBOUND', 'OUTBOUND', 'SALES', 'RETUR', 'DELETE', 'REJECT', 'REJECT_RESTORE', 'UNDO_OUTBOUND', 'UNDO_KEMBALI_PINJAM', 'PINJAM', 'BAZAR', 'KEMBALI_PINJAM'];
+const MOVE_TYPE_LABEL_ = { PINJAM:'PINJAM', BAZAR:'BAZAR', KEMBALI_PINJAM:'KEMBALI PINJAM/BAZAR', INBOUND:'INBOUND', OUTBOUND:'OUTBOUND', SALES:'SALES', RETUR:'RETUR', DELETE:'DELETE', REJECT:'REJECT', REJECT_RESTORE:'BATAL REJECT', UNDO_OUTBOUND:'BATAL OUTBOUND', UNDO_KEMBALI_PINJAM:'BATAL KEMBALI' };
 
 /* Filter Tracking Movement (dipakai tabel DAN Export, supaya hasil Export selalu sama dengan yang tampil).
    Pencarian bebas: mencari di SEMUA kolom (waktu, tipe, bin, SKU, RFID, keterangan, nama, dokumen, oleh, status dikembalikan/dihapus).
@@ -8748,7 +8748,7 @@ async function getMovementFilteredRows_(filterText = "", startDate = "", endDate
       const okDate = d && !isNaN(d);
       const pad = n => String(n).padStart(2, "0");
       const isOpname = String(r.ref_id || '').startsWith('OPNAME_');
-      const status = r.reverted ? (r.type === 'INBOUND' ? 'dihapus' : 'dikembalikan') : '';
+      const status = r.reverted ? (r.type === 'INBOUND' ? 'dihapus' : (r.type === 'KEMBALI_PINJAM' ? 'dibatalkan' : 'dikembalikan')) : '';
       const hay = [
         okDate ? d.toLocaleString("id-ID") : "",
         okDate ? `${pad(d.getDate())}/${pad(d.getMonth()+1)}/${d.getFullYear()} ${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}` : "",
@@ -8824,6 +8824,7 @@ async function loadMovements(filterSku = "", startDate = "", endDate = "") {
         else if(r.type === 'DELETE') typeBadge = `<span class="badge bad">DELETE</span>`;
         else if(r.type === 'REJECT') typeBadge = `<span class="badge bad">REJECT</span>`;
         else if(r.type === 'REJECT_RESTORE') typeBadge = `<span class="badge good">BATAL REJECT</span>`;
+        else if(r.type === 'UNDO_KEMBALI_PINJAM') typeBadge = `<span class="badge bad" title="Pengembalian dari peminjaman/bazar dibatalkan Admin">BATAL KEMBALI</span>`;
         else if(r.type === 'UNDO_OUTBOUND') typeBadge = `<span class="badge good" title="Outbound dibatalkan, unit kembali ke posisi awal">BATAL OUTBOUND</span>`;
         else if(r.type === 'TRANSFER_GUDANG') typeBadge = `<span class="badge transfer">TRANSFER GUDANG</span>`;
 
@@ -10492,7 +10493,7 @@ document.getElementById("usrImport").addEventListener("change", (e) => {
   const $ = id => document.getElementById(id);
   let mode = "out", chip = "all", list = [], hist = [];
   const HEAD_OPEN = $("pjHead").innerHTML;
-  const HEAD_HIST = "<tr><th>Keluar</th><th class=\"c\">Jenis</th><th>Peminjam / Bazar</th><th>SKU / Nama Barang</th><th>RFID</th><th class=\"c\">Bin</th><th>Kembali</th><th class=\"c\">Durasi</th><th class=\"c\">Status</th><th>Catatan</th></tr>";
+  const HEAD_HIST = "<tr><th>Keluar</th><th class=\"c\">Jenis</th><th>Peminjam / Bazar</th><th>SKU / Nama Barang</th><th>RFID</th><th class=\"c\">Bin</th><th>Kembali</th><th class=\"c\">Durasi</th><th class=\"c\">Status</th><th>Catatan</th><th class=\"c\">Aksi</th></tr>";
   const parseRm = rm => {
     let text = rm || "", rjTag = "", rjFrom = "", rjReason = "";
     const t = / \[REJECT dari: ([^;\]]*) ; alasan: ([^\]]*)\]$/.exec(text);
@@ -10506,14 +10507,14 @@ document.getElementById("usrImport").addEventListener("change", (e) => {
   async function loadOpen() {
     const mv = (await idbGetAllMovements()).filter(m => m && (m.type === "PINJAM" || m.type === "BAZAR" || m.type === "KEMBALI_PINJAM")).sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
     const open = new Map();
-    mv.forEach(m => { if (m.type === "KEMBALI_PINJAM") open.delete(m.ref_id); else open.set(m.ref_id, Object.assign({}, m, parseRm(m.remark))); });
+    mv.forEach(m => { if (m.type === "KEMBALI_PINJAM") { if (!m.reverted) open.delete(m.ref_id); } else open.set(m.ref_id, Object.assign({}, m, parseRm(m.remark))); });
     return Array.from(open.values()).sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
   }
   async function loadHistory() {
     const mv = (await idbGetAllMovements()).filter(m => m && (m.type === "PINJAM" || m.type === "BAZAR" || m.type === "KEMBALI_PINJAM")).sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
     const cur = new Map(), out = [];
     mv.forEach(m => {
-      if (m.type === "KEMBALI_PINJAM") { const c = cur.get(m.ref_id); if (c) { c.retTs = m.ts; c.retBy = m.by || ""; c.status = "DONE"; cur.delete(m.ref_id); } return; }
+      if (m.type === "KEMBALI_PINJAM") { if (m.reverted) return; const c = cur.get(m.ref_id); if (c) { c.retTs = m.ts; c.retBy = m.by || ""; c.retMvId = m.id; c.retBin = m.bin || ""; c.status = "DONE"; cur.delete(m.ref_id); } return; }
       const prev = cur.get(m.ref_id), rec = Object.assign({}, m, parseRm(m.remark), { status: "OPEN", retTs: "", retBy: "" });
       if (prev) { const i = out.indexOf(prev); if (i >= 0) out.splice(i, 1); }
       cur.set(m.ref_id, rec); out.push(rec);
@@ -10536,8 +10537,8 @@ document.getElementById("usrImport").addEventListener("change", (e) => {
     $("pjInfo").textContent = rows.length + " unit sudah kembali";
     $("pjBody").innerHTML = rows.length ? rows.map(r => {
       const done = r.status === "DONE";
-      return `<tr><td>${escUid_(fmtD(r.ts))}</td><td class="c"><span class="badge ${r.type === "BAZAR" ? "transfer" : "warning"}">${r.type}</span></td><td style="font-weight:700;">${escUid_(r.who || "-")}</td><td><b style="font-family:var(--font-mono);">${escUid_(r.sku || "")}</b><br><span class="hint">${escUid_(r.nama || "")}</span></td><td style="font-family:var(--font-mono);">${escUid_(r.uid || "-")}</td><td class="c">${escUid_(r.bin || "-")}</td><td>${done ? escUid_(fmtD(r.retTs)) + (r.retBy ? '<br><span class="hint">oleh ' + escUid_(r.retBy) + "</span>" : "") : "-"}</td><td class="c">${escUid_(durTxt(r))}</td><td class="c"><span class="badge ${done ? "good" : "warning"}">${done ? "Sudah kembali" : "Masih keluar"}</span></td><td>${escUid_(r.note || "")}</td></tr>`;
-    }).join("") : `<tr><td colspan="10"><div class="pj-empty"><div class="big">📜</div><b>Belum ada barang yang dikembalikan</b><div class="hint">Scan RFID barang yang kembali. Setelah masuk gudang, barang tampil di sini sebagai riwayat.</div></div></td></tr>`;
+      return `<tr><td>${escUid_(fmtD(r.ts))}</td><td class="c"><span class="badge ${r.type === "BAZAR" ? "transfer" : "warning"}">${r.type}</span></td><td style="font-weight:700;">${escUid_(r.who || "-")}</td><td><b style="font-family:var(--font-mono);">${escUid_(r.sku || "")}</b><br><span class="hint">${escUid_(r.nama || "")}</span></td><td style="font-family:var(--font-mono);">${escUid_(r.uid || "-")}</td><td class="c">${escUid_(r.bin || "-")}</td><td>${done ? escUid_(fmtD(r.retTs)) + (r.retBy ? '<br><span class="hint">oleh ' + escUid_(r.retBy) + "</span>" : "") : "-"}</td><td class="c">${escUid_(durTxt(r))}</td><td class="c"><span class="badge ${done ? "good" : "warning"}">${done ? "Sudah kembali" : "Masih keluar"}</span></td><td>${escUid_(r.note || "")}</td><td class="c">${done && r.retMvId && isAdminNow_() ? `<button class="btn btn-ghost btn-sm" data-pjundo="${escUid_(r.retMvId)}" title="Batalkan pengembalian ini: stok bin dikurangi 1, barang kembali berstatus sedang keluar (khusus Admin)">↩ Batalkan Kembali</button>` : '<span class="hint">-</span>'}</td></tr>`;
+    }).join("") : `<tr><td colspan="11"><div class="pj-empty"><div class="big">📜</div><b>Belum ada barang yang dikembalikan</b><div class="hint">Scan RFID barang yang kembali. Setelah masuk gudang, barang tampil di sini sebagai riwayat.</div></div></td></tr>`;
   }
   function visible() {
     const q = ($("pjSearch").value || "").trim().toLowerCase();
@@ -10650,7 +10651,29 @@ document.getElementById("usrImport").addEventListener("change", (e) => {
     };
     ov.querySelector("#pjEdWho").focus();
   }
+  async function undoReturn(mvId) {
+    if (!isAdminNow_()) { toast("Hanya Admin yang bisa membatalkan pengembalian.", "bad"); return; }
+    const moves = await idbGetAllMovements();
+    const m = moves.find(x => x && x.id === mvId && x.type === "KEMBALI_PINJAM");
+    if (!m) { toast("Log pengembalian tidak ditemukan.", "bad"); return; }
+    if (m.reverted) { toast("Pengembalian ini sudah pernah dibatalkan.", "warning"); return; }
+    const U = normUid_(m.uid);
+    const scans = await idbGetAllScans();
+    const row = scans.find(x => x && x.type !== "OUT" && (x.id === m.ref_id || (U && x.uid && normUid_(x.uid) === U)));
+    if (!row) { toast("Unit ini sudah tidak ada di stok (mungkin sudah keluar lagi). Cek Tracking Movement dulu.", "bad"); return; }
+    if (!/^Kembali dari /.test(String(row.remark || ""))) { toast(`Stok unit ini (Bin ${row.bin || "-"}) bukan hasil pengembalian ini, jadi tidak dihapus otomatis. Koreksi manual lewat Stock Opname.`, "bad"); return; }
+    if (!confirm(`Batalkan pengembalian ini?\n\nSKU: ${m.sku}${U ? "\nRFID: " + U : ""}\nBin: ${row.bin || "-"}\n\nStok bin dikurangi 1 dan barang kembali berstatus SEDANG KELUAR.`)) return;
+    await idbDeleteScan(row.id);
+    invalidateUidIndex();
+    m.reverted = true; m.revertedAt = new Date().toISOString(); m.revertedBy = curBy_();
+    await idbAddMovement(m);
+    await recordMovement(m.ref_id, "UNDO_KEMBALI_PINJAM", m.sku, m.nama || "-", row.bin || "-", "Batal kembali dari peminjaman/bazar (dibatalkan Admin)", "", m.uid);
+    toast(`✓ ${m.sku}${U ? " (" + U + ")" : ""} kembali berstatus sedang keluar`, "good");
+    await refresh();
+  }
   $("pjBody").addEventListener("click", async e => {
+    const ud = e.target.closest("[data-pjundo]");
+    if (ud) { await undoReturn(ud.dataset.pjundo); return; }
     const ed = e.target.closest("[data-pjedit]");
     if (ed) { const r = list.find(x => x.ref_id === ed.dataset.pjedit); if (r) openEdit(r); return; }
   });
